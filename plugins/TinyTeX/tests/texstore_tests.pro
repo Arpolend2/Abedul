@@ -1,0 +1,9 @@
+TEMPLATE = app
+CONFIG += console testcase c++11 link_pkgconfig
+CONFIG -= app_bundle
+QT = core testlib
+PKGCONFIG += liblzma
+TARGET = texstore_tests
+INCLUDEPATH += ../src
+SOURCES += texstore_tests.cpp ../src/texstore.cpp ../src/texarchive.cpp
+HEADERS += ../src/texstore.h ../src/texarchive.h ../src/texcatalog.h

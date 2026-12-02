@@ -1,0 +1,9 @@
+TEMPLATE = app
+CONFIG += console testcase c++11 link_pkgconfig
+CONFIG -= app_bundle
+QT = core testlib
+PKGCONFIG += liblzma
+TARGET = texarchive_tests
+INCLUDEPATH += ../src
+SOURCES += texarchive_tests.cpp ../src/texarchive.cpp
+HEADERS += ../src/texarchive.h ../src/texcatalog.h

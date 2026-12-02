@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=Плагин Typst
+Name[ru]=Плагин Typst
+Icon=ru.abedul.typst
+Exec=/usr/bin/ru.abedul.typst
+X-Nemo-Application-Type=silica-qt5
+X-Nemo-Single-Instance=no
+X-Aurora-Single-Cover=yes
+
+[X-Application]
+Permissions=Internet;ru.abedul.typst@ru.abedul.typst
+OrganizationName=ru.abedul
+ApplicationName=typst
+ExecDBus=/usr/bin/ru.abedul.typst --service
+ExportDBusInterfaces=ru.abedul.typst

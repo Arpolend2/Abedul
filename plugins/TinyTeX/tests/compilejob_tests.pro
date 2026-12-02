@@ -1,0 +1,9 @@
+TEMPLATE = app
+CONFIG += console testcase c++11
+CONFIG -= app_bundle
+QT = core testlib
+TARGET = compilejob_tests
+LIBS += -lz
+INCLUDEPATH += ../src
+SOURCES += compilejob_tests.cpp ../src/compilejob.cpp ../src/projectsnapshot.cpp
+HEADERS += ../src/compilejob.h ../src/projectsnapshot.h

@@ -4,16 +4,29 @@ import Sailfish.Silica 1.0
 Page {
     id: page
     allowedOrientations: Orientation.All
-    property bool restoringServer: (overleafClient.autoRestoreServer !== false && overleafClient.rememberedServer.length > 0)
+    property var cookieCleaner: null
+    property bool restoringServer: overleafClient.lastSectionLocal === true
+                                   || (overleafClient.autoRestoreServer !== false && overleafClient.rememberedServer.length > 0)
                                    || (overleafClient.cachedAccounts && overleafClient.cachedAccounts.length > 0)
     property bool restoreStarted: false
     function openServer(server) {
-        if (overleafClient.setServer(server))
-            pageStack.push(Qt.resolvedUrl("WebLoginPage.qml"))
+        if (overleafClient.setServer(server)) {
+            overleafClient.setLastSectionLocal(false)
+            pageStack.push(Qt.resolvedUrl("WebLoginPage.qml"), {
+                "freshLogin": true,
+                "cookieCleaner": cookieCleaner
+            })
+        }
     }
     onStatusChanged: {
-        if (status === PageStatus.Active && restoreStarted)
-            restoringServer = false
+        if (status === PageStatus.Active) {
+            if (restoreStarted) {
+                restoringServer = false
+                overleafClient.setLastSectionLocal(false)
+            }
+            if (typeof localProjects !== "undefined")
+                localProjects.refresh()
+        }
     }
     Component.onCompleted: {
         if (restoringServer)
@@ -24,6 +37,10 @@ Page {
         interval: 0
         onTriggered: {
             page.restoreStarted = true
+            if (overleafClient.lastSectionLocal === true && typeof localProjects !== "undefined") {
+                pageStack.push(Qt.resolvedUrl("LocalProjectsPage.qml"), {})
+                return
+            }
             var accounts = overleafClient.cachedAccounts || []
             if (accounts.length && overleafClient.openOfflineAccount(accounts[0].server, accounts[0].userId))
                 pageStack.push(Qt.resolvedUrl("ProjectsPage.qml"), {})
@@ -49,20 +66,55 @@ Page {
             width: parent.width
             spacing: Theme.paddingLarge
             PageHeader { title: "Abedul" }
-            TextField {
-                id: address
-                width: parent.width
-                label: qsTr("Server address")
-                text: overleafClient.rememberedServer.length
-                      ? overleafClient.rememberedServer : "https://www.overleaf.com"
-                inputMethodHints: Qt.ImhUrlCharactersOnly
-            }
-            Button {
+            Item {
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: qsTr("Sign in")
-                enabled: !overleafClient.busy && overleafClient.interactiveCookiePending !== true
-                         && overleafClient.serverRemovalPending !== true
-                onClicked: page.openServer(address.text)
+                width: parent.width - 2 * Theme.horizontalPageMargin
+                height: Math.max(address.height, signIn.height)
+                TextField {
+                    id: address
+                    objectName: "serverAddressInput"
+                    anchors.left: parent.left
+                    anchors.right: signIn.left
+                    anchors.rightMargin: Theme.paddingSmall
+                    anchors.verticalCenter: parent.verticalCenter
+                    label: qsTr("Server address")
+                    text: overleafClient.rememberedServer.length
+                          ? overleafClient.rememberedServer : "https://www.overleaf.com"
+                    inputMethodHints: Qt.ImhUrlCharactersOnly
+                }
+                Button {
+                    id: signIn
+                    objectName: "serverSignIn"
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    preferredWidth: Theme.buttonWidthExtraSmall
+                    text: qsTr("Sign in")
+                    enabled: !overleafClient.busy && overleafClient.interactiveCookiePending !== true
+                             && overleafClient.serverRemovalPending !== true
+                    onClicked: page.openServer(address.text)
+                }
+            }
+            Row {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: parent.width - 2 * Theme.horizontalPageMargin
+                spacing: Theme.paddingSmall
+                visible: typeof localProjects !== "undefined" && localProjects.pluginInstalled
+                Button {
+                    objectName: "onDevice"
+                    width: parent.width - removePlaceholder.implicitWidth - parent.spacing
+                    text: qsTr("On device")
+                    onClicked: {
+                        overleafClient.setLastSectionLocal(true)
+                        page.restoreStarted = true
+                        pageStack.push(Qt.resolvedUrl("LocalProjectsPage.qml"), {})
+                    }
+                }
+                Button {
+                    id: removePlaceholder
+                    visible: false
+                    preferredWidth: Theme.buttonWidthExtraSmall
+                    text: qsTr("Delete")
+                }
             }
             Label {
                 x: Theme.horizontalPageMargin
@@ -84,8 +136,10 @@ Page {
                         enabled: !overleafClient.busy && overleafClient.interactiveCookiePending !== true
                                  && overleafClient.serverRemovalPending !== true
                         onClicked: {
-                            if (overleafClient.openOfflineAccount(modelData.server, modelData.userId))
+                            if (overleafClient.openOfflineAccount(modelData.server, modelData.userId)) {
+                                overleafClient.setLastSectionLocal(false)
                                 pageStack.push(Qt.resolvedUrl("ProjectsPage.qml"), {})
+                            }
                         }
                     }
                     Button {

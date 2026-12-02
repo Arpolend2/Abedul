@@ -5,6 +5,9 @@
 #include <QScopedPointer>
 #include <QLocale>
 #include <QTranslator>
+#include <QJsonObject>
+#include <QDebug>
+#include <RuntimeManager/RuntimeDispatcher>
 #include <auroraapp.h>
 #include <webenginecontext.h>
 
@@ -17,12 +20,19 @@
 #include "openrouterclient.h"
 #include "wolframalphaclient.h"
 #include "reversoclient.h"
+#include "doiclient.h"
+#include "localprojects.h"
+#include "localprojectclient.h"
+#include "tinytexclient.h"
+#include "typstclient.h"
+#include "pythonclient.h"
+#include "openrequestqueue.h"
 
 int main(int argc, char **argv)
 {
     QGuiApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
     QScopedPointer<QGuiApplication> application(Aurora::Application::application(argc, argv));
-    application->setOrganizationName(QStringLiteral("ru.arpolend"));
+    application->setOrganizationName(QStringLiteral("ru.abedul"));
     application->setApplicationName(QStringLiteral("abedul"));
     application->setApplicationDisplayName(QStringLiteral("Abedul"));
     application->setApplicationVersion(QStringLiteral(ABEDUL_VERSION));
@@ -42,9 +52,44 @@ int main(int argc, char **argv)
     qmlRegisterType<OpenRouterClient>("Abedul", 1, 0, "OpenRouterClient");
     qmlRegisterType<WolframAlphaClient>("Abedul", 1, 0, "WolframAlphaClient");
     qmlRegisterType<ReversoClient>("Abedul", 1, 0, "ReversoClient");
+    qmlRegisterType<DoiClient>("Abedul", 1, 0, "DoiClient");
 
     OverleafClient client;
+    LocalProjects localProjects(Aurora::Application::organizationPathTo(
+                                    QStringLiteral("tinytex/manifest.json")).toLocalFile());
+    TinyTeXClient tinyTeX(&localProjects);
+    TypstClient typst(&localProjects);
+    PythonClient python(Aurora::Application::organizationPathTo(
+                            QStringLiteral("python/manifest.json")).toLocalFile());
+    LocalProjectClient localProjectClient(&localProjects, &tinyTeX);
+    localProjectClient.setTypstClient(&typst);
+    OpenRequestQueue openRequests;
+    auto *dispatcher = RuntimeManager::RuntimeDispatcher::instance();
+    dispatcher->registerIntent(QStringLiteral("OpenURI"),
+                               [&openRequests](const QJsonObject &params,
+                                               const RuntimeManager::RuntimeDispatcher::HandlerCb &reply) {
+        openRequests.enqueue(params.value(QStringLiteral("uri")).toString());
+        reply(QJsonObject());
+    });
+    const RuntimeManager::Error serviceError = dispatcher->startService();
+    if (serviceError) {
+        qWarning() << "Could not start OpenURI service:" << serviceError.message();
+        openRequests.setServiceError(serviceError.message());
+    }
+    const QStringList arguments = application->arguments();
+    for (int i = 1; i < arguments.size(); ++i) {
+        if (!arguments.at(i).startsWith(QLatin1Char('-')))
+            openRequests.enqueue(arguments.at(i));
+    }
+    QObject::connect(&client, &OverleafClient::localArchiveDownloaded, &localProjects,
+                     [&localProjects](const QString &server, const QString &userId,
+                                      const QString &projectId, const QString &name,
+                                      const QString &path, bool overwrite) {
+        localProjects.importServerArchive(server, userId, projectId, name, path, overwrite);
+    });
     DraftStore drafts;
+    DraftStore localDrafts;
+    localDrafts.setAccount(QStringLiteral("abedul-local"), QStringLiteral("device"));
     drafts.setAccount(QString(), QString());
     QObject::connect(&client, &OverleafClient::accountChanged, &drafts, [&]() {
         drafts.setAccount(client.server(), client.userId());
@@ -53,6 +98,13 @@ int main(int argc, char **argv)
     view->engine()->addImportPath(Aurora::Application::pathTo(QString()).toLocalFile());
     Aurora::WebView::WebEngineContext::InitBrowser(argc, argv, {"--default-encoding=UTF-8"});
     view->rootContext()->setContextProperty(QStringLiteral("overleafClient"), &client);
+    view->rootContext()->setContextProperty(QStringLiteral("localProjects"), &localProjects);
+    view->rootContext()->setContextProperty(QStringLiteral("openRequests"), &openRequests);
+    view->rootContext()->setContextProperty(QStringLiteral("tinyTeX"), &tinyTeX);
+    view->rootContext()->setContextProperty(QStringLiteral("typst"), &typst);
+    view->rootContext()->setContextProperty(QStringLiteral("pythonClient"), &python);
+    view->rootContext()->setContextProperty(QStringLiteral("localProjectClient"), &localProjectClient);
+    view->rootContext()->setContextProperty(QStringLiteral("localDraftStore"), &localDrafts);
     view->rootContext()->setContextProperty(QStringLiteral("draftStore"), &drafts);
     view->rootContext()->setContextProperty(QStringLiteral("appVersion"), application->applicationVersion());
     view->setSource(Aurora::Application::pathTo(QStringLiteral("qml/OverleafClient.qml")));

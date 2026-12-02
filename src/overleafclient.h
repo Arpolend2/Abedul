@@ -2,6 +2,7 @@
 
 #include <QObject>
 #include <QNetworkAccessManager>
+#include <QMap>
 #include <QUrl>
 #include <QVariantList>
 #include <QPointer>
@@ -31,6 +32,8 @@ class OverleafClient : public QObject
     Q_PROPERTY(QString archiveError READ archiveError NOTIFY archiveStatusChanged)
     Q_PROPERTY(QString archivePath READ archivePath NOTIFY archiveStatusChanged)
     Q_PROPERTY(QString archiveProject READ archiveProject NOTIFY archiveStatusChanged)
+    Q_PROPERTY(bool localUploadBusy READ localUploadBusy NOTIFY localUploadStatusChanged)
+    Q_PROPERTY(QString localUploadError READ localUploadError NOTIFY localUploadStatusChanged)
     Q_PROPERTY(QString pdfPath READ pdfPath NOTIFY pdfPathChanged)
     Q_PROPERTY(QString pdfError READ pdfError NOTIFY pdfErrorChanged)
     Q_PROPERTY(bool pdfBusy READ pdfBusy NOTIFY pdfBusyChanged)
@@ -41,6 +44,9 @@ class OverleafClient : public QObject
     Q_PROPERTY(QString sourcePath READ sourcePath NOTIFY sourceTextChanged)
     Q_PROPERTY(QString sourceError READ sourceError NOTIFY sourceErrorChanged)
     Q_PROPERTY(bool sourceBusy READ sourceBusy NOTIFY sourceBusyChanged)
+    Q_PROPERTY(bool twoPaneLayout READ twoPaneLayout WRITE setTwoPaneLayout NOTIFY twoPaneLayoutChanged)
+    Q_PROPERTY(QStringList hiddenEditorActions READ hiddenEditorActions WRITE setHiddenEditorActions NOTIFY hiddenEditorActionsChanged)
+    Q_PROPERTY(QStringList editorActionPriority READ editorActionPriority WRITE setEditorActionPriority NOTIFY editorActionPriorityChanged)
     Q_PROPERTY(bool pdfOnLeft READ pdfOnLeft WRITE setPdfOnLeft NOTIFY pdfOnLeftChanged)
     Q_PROPERTY(int editorFontScale READ editorFontScale WRITE setEditorFontScale NOTIFY editorFontScaleChanged)
     Q_PROPERTY(QString sciHubAddress READ sciHubAddress NOTIFY sciHubAddressChanged)
@@ -48,6 +54,9 @@ class OverleafClient : public QObject
     Q_PROPERTY(QObject *collaboration READ collaboration CONSTANT)
     Q_PROPERTY(bool projectCreationBusy READ projectCreationBusy NOTIFY projectCreationChanged)
     Q_PROPERTY(QString projectCreationError READ projectCreationError NOTIFY projectCreationChanged)
+    Q_PROPERTY(bool externalTexProjectImportBusy READ externalTexProjectImportBusy NOTIFY externalTexProjectImportChanged)
+    Q_PROPERTY(QString externalTexProjectImportError READ externalTexProjectImportError NOTIFY externalTexProjectImportChanged)
+    Q_PROPERTY(QString externalTexProjectImportId READ externalTexProjectImportId NOTIFY externalTexProjectImportChanged)
     Q_PROPERTY(QString projectActionError READ projectActionError NOTIFY projectActionChanged)
     Q_PROPERTY(bool commentsAvailable READ commentsAvailable NOTIFY commentsAvailableChanged)
     Q_PROPERTY(bool projectsCached READ projectsCached NOTIFY projectsCachedChanged)
@@ -56,6 +65,7 @@ class OverleafClient : public QObject
     Q_PROPERTY(bool backgroundCookiePending READ backgroundCookiePending NOTIFY backgroundCookiePendingChanged)
     Q_PROPERTY(bool interactiveCookiePending READ interactiveCookiePending NOTIFY interactiveCookiePendingChanged)
     Q_PROPERTY(bool autoRestoreServer READ autoRestoreServer NOTIFY rememberedServerChanged)
+    Q_PROPERTY(bool lastSectionLocal READ lastSectionLocal NOTIFY lastSectionLocalChanged)
     Q_PROPERTY(bool serverRemovalPending READ serverRemovalPending NOTIFY serverRemovalPendingChanged)
 public:
     explicit OverleafClient(QObject *parent = nullptr);
@@ -74,6 +84,8 @@ public:
     QString archiveError() const;
     QString archivePath() const;
     QString archiveProject() const;
+    bool localUploadBusy() const;
+    QString localUploadError() const;
     QString pdfPath() const;
     QString pdfError() const;
     bool pdfBusy() const;
@@ -84,6 +96,13 @@ public:
     QString sourcePath() const;
     QString sourceError() const;
     bool sourceBusy() const;
+    bool twoPaneLayout() const;
+    void setTwoPaneLayout(bool enabled);
+    Q_INVOKABLE void applyDefaultTwoPaneLayout(bool tablet);
+    QStringList hiddenEditorActions() const;
+    void setHiddenEditorActions(const QStringList &actions);
+    QStringList editorActionPriority() const;
+    void setEditorActionPriority(const QStringList &actions);
     bool pdfOnLeft() const;
     void setPdfOnLeft(bool enabled);
     int editorFontScale() const;
@@ -97,6 +116,12 @@ public:
     bool projectCreationBusy() const;
     QString projectCreationError() const;
     Q_INVOKABLE void createProject(const QString &name);
+    bool externalTexProjectImportBusy() const;
+    QString externalTexProjectImportError() const;
+    QString externalTexProjectImportId() const;
+    Q_INVOKABLE bool createProjectFromExternalTex(const QString &server, const QString &userId,
+                                                  const QString &name, const QUrl &fileUrl);
+    Q_INVOKABLE void resolveExternalTexProjectConflict(bool replace);
     QString projectActionError() const;
     Q_INVOKABLE void changeProjectTrash(const QString &projectId, const QString &action);
     bool commentsAvailable() const;
@@ -112,6 +137,8 @@ public:
     Q_INVOKABLE bool openOfflineAccount(const QString &server, const QString &userId);
     Q_INVOKABLE void resumeSavedSession();
     bool autoRestoreServer() const;
+    bool lastSectionLocal() const;
+    Q_INVOKABLE void setLastSectionLocal(bool local);
     bool serverRemovalPending() const;
     Q_INVOKABLE void setServerRemovalPending(bool pending);
     Q_INVOKABLE bool removeCachedAccount(const QString &server, const QString &userId);
@@ -130,17 +157,23 @@ public:
     Q_INVOKABLE QUrl cachedPdfForExternalOpen();
     Q_INVOKABLE void setCoverEditor(QObject *editor);
     Q_INVOKABLE void downloadProjectArchive(const QString &projectId);
+    Q_INVOKABLE void downloadProjectForLocal(const QString &projectId, bool overwrite);
+    Q_INVOKABLE bool uploadLocalProject(const QString &projectId, const QVariantList &entries);
     Q_INVOKABLE void syncSourceToPdf(const QString &projectId, const QString &path, int line, int column);
     Q_INVOKABLE void syncPdfToSource(const QString &projectId, int page, double h, double v);
     Q_INVOKABLE void loadProjectFiles(const QString &projectId);
     Q_INVOKABLE void closeProjectFiles();
     Q_INVOKABLE void loadProjectFileTree(const QString &projectId);
+    Q_INVOKABLE void createProjectEntity(const QString &projectId, const QString &folder,
+                                          const QString &type, const QString &name);
     Q_INVOKABLE void renameProjectEntity(const QString &projectId, const QString &path,
                                          const QString &type, const QString &name);
     Q_INVOKABLE void deleteProjectEntity(const QString &projectId, const QString &path,
                                          const QString &type);
     Q_INVOKABLE void uploadProjectFile(const QString &projectId, const QString &folder,
                                        const QUrl &localUrl);
+    Q_INVOKABLE void uploadProjectFileAs(const QString &projectId, const QString &folder,
+                                         const QUrl &localUrl, const QString &name);
     Q_INVOKABLE void overwriteProjectFile(const QString &projectId, const QString &folder,
                                           const QUrl &localUrl, const QString &id, const QString &type);
     Q_INVOKABLE void openProjectSource(const QString &projectId, const QString &path);
@@ -163,9 +196,13 @@ signals:
     void projectsChanged();
     void coverEditorChanged();
     void coverShowsProjectsChanged();
+    void lastSectionLocalChanged();
     void archiveBusyChanged();
     void archiveStatusChanged();
     void archiveDownloaded(const QString &path);
+    void localArchiveDownloaded(const QString &server, const QString &userId, const QString &projectId,
+                                const QString &projectName, const QString &path, bool overwrite);
+    void localUploadStatusChanged();
     void pdfPathChanged();
     void pdfErrorChanged();
     void pdfBusyChanged();
@@ -179,11 +216,19 @@ signals:
     void projectFileOperationFinished(const QString &action, const QString &path,
                                       const QString &type, const QString &newPath);
     void projectFileOverwriteRequested(const QString &path, const QString &type, const QString &entityId);
+    void twoPaneLayoutChanged();
+    void hiddenEditorActionsChanged();
+    void editorActionPriorityChanged();
     void pdfOnLeftChanged();
     void editorFontScaleChanged();
     void sciHubAddressChanged();
     void completionHintCountChanged();
     void projectCreationChanged();
+    void projectCreated(const QString &projectId);
+    void externalTexProjectImportChanged();
+    void externalTexProjectImportConflict(const QString &path, const QString &type);
+    void externalTexProjectImportFinished(bool success, const QString &projectId,
+                                          const QString &message);
     void projectActionChanged();
     void projectTrashChanged(const QString &projectId, const QString &action);
     void commentsAvailableChanged();
@@ -218,6 +263,7 @@ private:
     void rememberConnectedServer();
     void setPdfError(const QString &message);
     void setPdfBusy(bool busy);
+    void startProjectArchive(const QString &projectId, bool local, bool overwrite);
     void downloadProjectPdf(const QByteArray &response, quint64 generation,
                             const QString &projectId, const QString &editorId, const QString &rootPath);
     void syncRequest(const QUrl &url, bool toPdf);
@@ -230,14 +276,32 @@ private:
                             const QString &overwriteId = QString(), const QString &overwriteType = QString());
     void runFileAction(const QJsonObject &project, const QString &projectId,
                        const QString &path, quint64 generation);
+    void startLocalUploadNext();
+    void finishLocalUpload(const QString &error = QString());
+    void finishExternalTexProjectImport(bool success, const QString &message = QString());
+    void processLocalUploadTree(const QJsonObject &project, const QString &projectId,
+                                quint64 generation);
     void downloadExternalFile(const QString &projectId, const QString &fileId, const QString &path,
                               quint64 generation);
     void completeSourceSave();
+    void openUploadedText(const QJsonObject &project, const QString &projectId, const QString &fileId,
+                          const QString &path, quint64 generation);
 
     QNetworkAccessManager m_network;
     ProjectCollaboration *m_collaboration = nullptr;
     QPointer<QNetworkReply> m_createProjectReply;
     QString m_projectCreationError;
+    QPointer<OverleafClient> m_externalTexImportClient;
+    QString m_externalTexImportServer;
+    QString m_externalTexImportUserId;
+    QString m_externalTexImportName;
+    QString m_externalTexImportProjectId;
+    QString m_externalTexImportError;
+    QString m_externalTexImportConflictId;
+    QString m_externalTexImportConflictType;
+    QUrl m_externalTexImportUrl;
+    int m_externalTexImportStage = 0;
+    bool m_isolatedAccountWorker = false;
     QString m_projectActionError;
     bool m_commentsAvailable = false;
     quint64 m_commentsGeneration = 0;
@@ -266,6 +330,21 @@ private:
     QString m_archivePath;
     QString m_archiveProject;
     bool m_archiveBusy = false;
+    bool m_localArchive = false;
+    bool m_localUploadBusy = false;
+    QString m_localUploadError;
+    QString m_localUploadProject;
+    QString m_localUploadServer;
+    QString m_localUploadUser;
+    QVariantList m_localUploadEntries;
+    int m_localUploadIndex = 0;
+    int m_localUploadTotalFiles = 0;
+    int m_localUploadUploadedFiles = 0;
+    int m_localUploadCreatedFolders = 0;
+    quint64 m_localUploadGeneration = 0;
+    QPointer<QNetworkReply> m_localUploadReply;
+    QMap<QString, QString> m_localUploadFolderIds;
+    QMap<QString, QString> m_localUploadEntityTypes;
     QString m_error;
     bool m_busy = false;
     bool m_authenticated = false;
@@ -290,6 +369,9 @@ private:
     QString m_sourcePath;
     QString m_sourceError;
     bool m_sourceBusy = false;
+    bool m_twoPaneLayout = false;
+    QStringList m_hiddenEditorActions;
+    QStringList m_editorActionPriority;
     bool m_pdfOnLeft = false;
     int m_editorFontScale = 100;
     QString m_sciHubAddress;

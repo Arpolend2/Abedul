@@ -6,7 +6,6 @@ Page {
     id: page
     objectName: "projectsPage"
     allowedOrientations: Orientation.All
-    backNavigation: false
     canNavigateForward: (!overleafClient.busy || overleafClient.projectsCached) && !pendingDetachedProject.length
     property bool showArchived: false
     property bool showTrash: false
@@ -14,6 +13,29 @@ Page {
     property string navigationError: ""
     property string pendingDetachedProject: ""
     property bool pullRefreshPending: false
+    property bool savingLocal: false
+    property bool uploadingLocal: false
+    property string localMessage: ""
+
+    LocalUpload {
+        id: localUpload
+        owner: page
+    }
+
+    function saveOnDevice(project) {
+        navigationError = ""
+        localMessage = ""
+        var exists = localProjects.hasServerCopy(overleafClient.server, overleafClient.userId, project.id)
+        if (localProjects.error.length) {
+            navigationError = localProjects.error
+            return
+        }
+        pageStack.push(saveLocalDialog, { "project": project, "overwrite": exists })
+    }
+
+    function uploadLocalCopy(project) {
+        localUpload.start(project)
+    }
 
     function rememberProject(project) {
         lastProjectId = project.id
@@ -77,6 +99,19 @@ Page {
         onProjectsChanged: if (page.status === PageStatus.Active) attachTimer.restart()
         onBusyChanged: page.finishPullRefreshIfIdle()
         onBackgroundCookiePendingChanged: page.finishPullRefreshIfIdle()
+        onArchiveBusyChanged: {
+            if (page.savingLocal && !overleafClient.archiveBusy) {
+                if (overleafClient.archiveError.length)
+                    page.navigationError = overleafClient.archiveError
+                page.savingLocal = false
+            }
+        }
+        onArchiveStatusChanged: {
+            if (page.savingLocal && overleafClient.archiveError.length)
+                page.navigationError = overleafClient.archiveError
+            if (page.savingLocal && !overleafClient.archiveBusy)
+                page.savingLocal = false
+        }
         onProjectTrashChanged: {
             if (action !== "trash" && action !== "delete")
                 return
@@ -89,6 +124,18 @@ Page {
                 overleafClient.setCoverEditor(null)
             page.pendingDetachedProject = projectId
             detachTimer.restart()
+        }
+    }
+    Connections {
+        target: typeof localProjects !== "undefined" ? localProjects : null
+        ignoreUnknownSignals: true
+        onChanged: {
+            if (page.savingLocal && localProjects.error.length)
+                page.navigationError = localProjects.error
+        }
+        onServerCopySaved: {
+            if (page.savingLocal)
+                page.localMessage = qsTr("Project saved on the device.")
         }
     }
     Timer {
@@ -115,6 +162,8 @@ Page {
     onStatusChanged: {
         if (status === PageStatus.Active) {
             overleafClient.coverShowsProjects = true
+            if (typeof localProjects !== "undefined")
+                localProjects.refresh()
             attachTimer.restart()
         }
     }
@@ -229,6 +278,15 @@ Page {
                 width: parent.width - 2 * x
                 wrapMode: Text.Wrap
                 color: Theme.secondaryColor
+                text: page.savingLocal ? qsTr("Saving project on the device…")
+                      : page.uploadingLocal ? qsTr("Uploading local project…") : page.localMessage
+                visible: text.length > 0
+            }
+            Label {
+                x: Theme.horizontalPageMargin
+                width: parent.width - 2 * x
+                wrapMode: Text.Wrap
+                color: Theme.secondaryColor
                 visible: overleafClient.projectsCached
                 text: overleafClient.offline === true && (overleafClient.busy || overleafClient.backgroundCookiePending)
                       ? qsTr("Connecting in the background…")
@@ -268,6 +326,30 @@ Page {
             }
             menu: ContextMenu {
                 MenuItem {
+                    objectName: "saveProjectOnDevice"
+                    visible: !page.showTrash && typeof localProjects !== "undefined"
+                             && (localProjects.tinyTeXInstalled === undefined
+                                 ? localProjects.pluginInstalled : localProjects.tinyTeXInstalled)
+                    enabled: overleafClient.authenticated && overleafClient.offline !== true
+                             && !overleafClient.busy && !overleafClient.archiveBusy
+                             && !overleafClient.localUploadBusy
+                    text: qsTr("Save on device")
+                    onClicked: page.saveOnDevice(modelData)
+                }
+                MenuItem {
+                    objectName: "uploadLocalProject"
+                    visible: !page.showTrash && typeof localProjects !== "undefined"
+                             && (localProjects.tinyTeXInstalled === undefined
+                                 ? localProjects.pluginInstalled : localProjects.tinyTeXInstalled)
+                             && localProjects.hasServerCopy(overleafClient.server,
+                                                            overleafClient.userId, modelData.id)
+                    enabled: overleafClient.authenticated && overleafClient.offline !== true
+                             && !overleafClient.busy && !overleafClient.archiveBusy
+                             && !overleafClient.localUploadBusy
+                    text: qsTr("Upload local copy")
+                    onClicked: page.uploadLocalCopy(modelData)
+                }
+                MenuItem {
                     visible: !page.showTrash && !overleafClient.projectsCached && !overleafClient.busy
                     text: qsTr("Move to trash")
                     onClicked: page.openProjectActionDialog(modelData, "trash")
@@ -299,6 +381,45 @@ Page {
         WheelScroll {
             parent: projectList
             flickable: projectList
+        }
+    }
+
+    Component {
+        id: saveLocalDialog
+        Dialog {
+            id: localDialog
+            property var project
+            property bool overwrite: false
+            onAccepted: {
+                if (overleafClient.archiveBusy) {
+                    page.navigationError = qsTr("Another project archive is being downloaded.")
+                    return
+                }
+                page.savingLocal = true
+                overleafClient.downloadProjectForLocal(project.id, overwrite)
+            }
+            SilicaFlickable {
+                anchors.fill: parent
+                contentHeight: localContents.height
+                Column {
+                    id: localContents
+                    width: parent.width
+                    DialogHeader {
+                        title: localDialog.overwrite ? qsTr("Replace local project?") : qsTr("Save on device")
+                        acceptText: localDialog.overwrite ? qsTr("Replace") : qsTr("Save")
+                    }
+                    Label {
+                        x: Theme.horizontalPageMargin
+                        width: parent.width - 2 * x
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                        text: localDialog.overwrite
+                              ? qsTr("Replace the entire local copy of “%1” with the saved server version? Local changes will be lost. Unsaved Overleaf drafts are not included.").arg(localDialog.project.name)
+                              : qsTr("Save the server version of “%1” in Documents? Unsaved Overleaf drafts are not included.").arg(localDialog.project.name)
+                    }
+                }
+                VerticalScrollDecorator {}
+            }
         }
     }
 

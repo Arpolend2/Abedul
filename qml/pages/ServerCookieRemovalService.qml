@@ -7,7 +7,7 @@ Item {
     height: 1
     opacity: 0
     property string requestedServer: ""
-    property bool browserReady: false
+    readonly property bool browserReady: PreferenceManager.isReady
 
     function start(address) {
         requestedServer = address
@@ -25,12 +25,9 @@ Item {
             controller.active = true
     }
 
-    WebView {
-        width: 1
-        height: 1
-        url: "about:blank"
-        onLoadFinished: {
-            service.browserReady = true
+    Connections {
+        target: PreferenceManager
+        onReady: {
             if (service.requestedServer.length && overleafClient.serverRemovalPending)
                 service.beginRemoval()
         }
@@ -42,6 +39,7 @@ Item {
             ServerCookieRemoval {
                 client: overleafClient
                 cookieManager: CookieManager
+                siteDataManager: BrowsingDataManager
             }
         }
         onLoaded: item.start(service.requestedServer)

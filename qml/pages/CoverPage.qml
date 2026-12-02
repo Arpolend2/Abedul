@@ -4,7 +4,18 @@ import Sailfish.Silica 1.0
 CoverBackground {
     id: cover
     property var navigationStack
-    property var editorPage: overleafClient.coverEditor
+    readonly property bool showLocalProjects: {
+        if (!navigationStack || typeof navigationStack.find !== "function")
+            return false
+        var current = navigationStack.currentPage
+        return !!current && !!navigationStack.find(function(item) {
+            return item && item.objectName === "localProjectsPage"
+        })
+    }
+    property var editorPage: {
+        var editor = overleafClient.coverEditor
+        return editor && (editor.localMode === true) === showLocalProjects ? editor : null
+    }
     readonly property bool showProjectList: !editorPage || overleafClient.coverShowsProjects
     readonly property bool showOnlyPdf: !!editorPage && !editorPage.coverSideBySide
                                          && !!editorPage.attachedPdfPage && !!navigationStack
@@ -14,9 +25,12 @@ CoverBackground {
     property string navigationError: ""
     property var visibleProjects: {
         var result = []
-        var projects = overleafClient.projects
+        var projects = showLocalProjects && typeof localProjects !== "undefined"
+                ? localProjects.projects : overleafClient.projects
         for (var i = 0; i < projects.length; ++i) {
-            if (!projects[i].trashed)
+            if (showLocalProjects)
+                result.push({ id: projects[i].name, name: projects[i].name })
+            else if (!projects[i].trashed)
                 result.push(projects[i])
         }
         return result
@@ -74,7 +88,9 @@ CoverBackground {
             navigationError = qsTr("Wait for the current page transition.")
             return false
         }
-        var projects = stack.find(function(page) { return page.objectName === "projectsPage" })
+        var projects = stack.find(function(page) {
+            return page.objectName === (cover.showLocalProjects ? "localProjectsPage" : "projectsPage")
+        })
         if (showProjects) {
             if (!projects)
                 return false
@@ -82,7 +98,7 @@ CoverBackground {
                 if (editorPage && editorPage.dirty) {
                     editorPage.saveDraft()
                     if (editorPage.dirty) {
-                        navigationError = draftStore.error
+                        navigationError = editorPage.localMode ? localDraftStore.error : draftStore.error
                         return false
                     }
                 }
@@ -138,7 +154,8 @@ CoverBackground {
                   : externalPdf.error.length ? externalPdf.error
                   : cover.editorPage && !cover.showProjectList && cover.editorPage.coverPdfError
                     ? cover.editorPage.coverPdfError
-                  : cover.editorPage && !cover.showProjectList && overleafClient.archiveProject === cover.editorPage.projectId
+                  : cover.editorPage && !cover.editorPage.localMode && !cover.showProjectList
+                    && overleafClient.archiveProject === cover.editorPage.projectId
                     ? (overleafClient.archiveError.length ? overleafClient.archiveError
                        : overleafClient.archiveBusy ? qsTr("Downloading ZIP…")
                        : overleafClient.archivePath.length ? qsTr("ZIP saved in Downloads") : "")
@@ -196,14 +213,15 @@ CoverBackground {
         Label {
             width: parent.width
             visible: (!cover.editorPage || cover.showProjectList) && cover.visibleProjects.length === 0
-            text: overleafClient.busy ? qsTr("Loading projects…") : qsTr("No projects")
+            text: !cover.showLocalProjects && overleafClient.busy ? qsTr("Loading projects…") : qsTr("No projects")
             font.pixelSize: Theme.fontSizeExtraSmall
             wrapMode: Text.Wrap
         }
     }
 
     CoverActionList {
-        enabled: !!cover.editorPage && !cover.showProjectList
+        objectName: "coverCloudActionsWithPdf"
+        enabled: !!cover.editorPage && !cover.editorPage.localMode && !cover.showProjectList
                  && overleafClient.pdfPath.length > 0 && !overleafClient.pdfBusy
         CoverAction {
             objectName: "coverShowProjects"
@@ -223,7 +241,8 @@ CoverBackground {
         }
     }
     CoverActionList {
-        enabled: !!cover.editorPage && !cover.showProjectList
+        objectName: "coverCloudActionsWithoutPdf"
+        enabled: !!cover.editorPage && !cover.editorPage.localMode && !cover.showProjectList
                  && (!overleafClient.pdfPath.length || overleafClient.pdfBusy)
         CoverAction {
             objectName: "coverShowProjectsWithoutPdf"
@@ -238,7 +257,16 @@ CoverBackground {
         }
     }
     CoverActionList {
-        enabled: !!cover.editorPage && cover.showProjectList && !overleafClient.busy
+        enabled: !!cover.editorPage && !cover.showProjectList && cover.editorPage.localMode
+        CoverAction {
+            objectName: "coverShowLocalProjects"
+            iconSource: "image://theme/icon-cover-previous"
+            onTriggered: cover.switchCover(true)
+        }
+    }
+    CoverActionList {
+        enabled: !!cover.editorPage && cover.showProjectList
+                 && (cover.editorPage.localMode || !overleafClient.busy)
         CoverAction {
             objectName: "coverShowEditor"
             iconSource: "image://theme/icon-cover-next"

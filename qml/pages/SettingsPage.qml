@@ -1,5 +1,6 @@
 import QtQuick 2.0
 import Sailfish.Silica 1.0
+import Aurora.Controls 1.0
 import Abedul 1.0
 
 Page {
@@ -9,6 +10,49 @@ Page {
     property string sciHubSettingError: ""
     property string aboutLinkError: ""
     property string wolframLinkError: ""
+    readonly property bool portraitLayout: width <= height
+    readonly property var editorActions: [
+        { name: "downloadProjectArchive", label: qsTr("Download saved project ZIP"), icon: "image://theme/icon-splus-downloads" },
+        { name: "openCachedPdf", label: qsTr("Open PDF in another app"), icon: "image://theme/icon-m-file-pdf" },
+        { name: "editorSearch", label: qsTr("Find and replace"), icon: "image://theme/icon-m-search" },
+        { name: "projectChat", label: qsTr("Chat"), icon: "image://theme/icon-m-chat" },
+        { name: "projectHistory", label: qsTr("History"), icon: "image://theme/icon-m-clock" },
+        { name: "projectSharing", label: qsTr("Access"), icon: "image://theme/icon-m-share" },
+        { name: "projectComments", label: qsTr("Comments"), icon: Qt.resolvedUrl("../icons/comments.png") },
+        { name: "editorReverso", label: qsTr("Reverso"), icon: Qt.resolvedUrl("../icons/translate.png"), image: true },
+        { name: "editorDoi", label: qsTr("BibTeX from DOI"), icon: "", bibtex: true },
+        { name: "editorWolframAlpha", label: qsTr("WolframAlpha"),
+          icon: Qt.resolvedUrl(Theme.colorScheme === Theme.LightOnDark ? "../icons/rheniumbeta-dark.png" : "../icons/rheniumbeta-light.png"), image: true },
+        { name: "editorSciHub", label: qsTr("Sci-Hub"),
+          icon: Qt.resolvedUrl(Theme.colorScheme === Theme.LightOnDark ? "../icons/scihub-light.png" : "../icons/scihub.png"), image: true },
+        { name: "editorAiAssistant", label: qsTr("Generate with AI"), icon: Qt.resolvedUrl("../icons/ai.png") },
+        { name: "editorKeyboardShortcuts", label: qsTr("Keyboard shortcuts"), icon: "image://theme/icon-m-keyboard" },
+        { name: "editorSettings", label: qsTr("Settings"), icon: "image://theme/icon-splus-setting" }
+    ]
+
+    function toggleEditorAction(name) {
+        var hidden = []
+        var wasHidden = false
+        for (var i = 0; i < overleafClient.hiddenEditorActions.length; ++i) {
+            var action = overleafClient.hiddenEditorActions[i]
+            if (action === name)
+                wasHidden = true
+            else
+                hidden.push(action)
+        }
+        if (!wasHidden)
+            hidden.push(name)
+        else {
+            var priority = [name]
+            for (var j = 0; j < overleafClient.editorActionPriority.length; ++j) {
+                var previous = overleafClient.editorActionPriority[j]
+                if (previous !== name)
+                    priority.push(previous)
+            }
+            overleafClient.editorActionPriority = priority
+        }
+        overleafClient.hiddenEditorActions = hidden
+    }
     OpenRouterClient { id: aiClient; objectName: "settingsAiClient" }
     WolframAlphaClient { id: wolframAlphaClient; objectName: "settingsWolframAlphaClient" }
 
@@ -21,13 +65,340 @@ Page {
             objectName: "settingsContent"
             width: parent.width
             PageHeader { title: qsTr("Settings") }
+            SectionHeader { text: qsTr("Editor layout") }
+            Label {
+                objectName: "portraitLayoutHint"
+                x: Theme.horizontalPageMargin
+                width: parent.width - 2 * x
+                visible: page.portraitLayout
+                wrapMode: Text.Wrap
+                color: Theme.secondaryColor
+                text: qsTr("Portrait orientation always uses the focused layout. Your chosen layout returns in landscape.")
+            }
+            Grid {
+                id: layoutOptions
+                objectName: "layoutOptions"
+                width: parent.width
+                columns: width >= Theme.dp(600) ? 2 : 1
+                enabled: !page.portraitLayout
+                opacity: enabled ? 1 : Theme.opacityLow
+                Repeater {
+                    model: [
+                        { name: "focusedLayoutSetting", twoPane: false, title: qsTr("Focused"),
+                          description: qsTr("Show the editor and PDF on separate pages.") },
+                        { name: "twoPaneLayoutSetting", twoPane: true, title: qsTr("Two-pane"),
+                          description: qsTr("Show the editor and PDF side by side.") }
+                    ]
+                    BackgroundItem {
+                        id: layoutOption
+                        objectName: modelData.name
+                        property bool selected: (!page.portraitLayout && overleafClient.twoPaneLayout) === modelData.twoPane
+                        width: layoutOptions.width / layoutOptions.columns
+                        height: illustration.height + optionDetails.height
+                        onClicked: overleafClient.twoPaneLayout = modelData.twoPane
+                        Item {
+                            id: illustration
+                            objectName: "layoutIllustration-" + modelData.name
+                            width: parent.width
+                            height: Theme.itemSizeLarge * 1.5
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: Math.max(0, Math.min(parent.width - 2 * Theme.horizontalPageMargin, height * 1.8))
+                                height: parent.height - 2 * Theme.paddingSmall
+                                radius: Theme.paddingMedium
+                                color: Theme.rgba(Theme.highlightColor, 0.12)
+                                border.color: Theme.rgba(Theme.highlightColor, 0.5)
+                                Rectangle {
+                                    anchors {
+                                        left: parent.left
+                                        right: parent.right
+                                        top: parent.top
+                                        margins: Theme.paddingSmall
+                                    }
+                                    height: Theme.paddingSmall
+                                    radius: height / 2
+                                    color: Theme.rgba(Theme.highlightColor, 0.5)
+                                }
+                                Item {
+                                    anchors {
+                                        left: parent.left
+                                        right: parent.right
+                                        top: parent.top
+                                        bottom: parent.bottom
+                                        margins: Theme.paddingSmall
+                                        topMargin: 3 * Theme.paddingSmall
+                                    }
+                                    Rectangle {
+                                        objectName: "layoutPreviewEditor-" + modelData.name
+                                        x: modelData.twoPane && overleafClient.pdfOnLeft
+                                           ? parent.width / 2 + Theme.paddingSmall / 2 : 0
+                                        width: modelData.twoPane ? parent.width / 2 - Theme.paddingSmall / 2 : parent.width
+                                        height: parent.height
+                                        radius: Theme.paddingSmall
+                                        color: Theme.rgba(Theme.primaryColor, 0.1)
+                                        Column {
+                                            anchors { fill: parent; margins: Theme.paddingMedium }
+                                            spacing: Theme.paddingSmall
+                                            Repeater {
+                                                model: 4
+                                                Rectangle {
+                                                    width: parent.width * (index % 2 ? 0.55 : 0.8)
+                                                    height: Math.max(2, Theme.paddingSmall / 3)
+                                                    radius: height / 2
+                                                    color: Theme.rgba(Theme.highlightColor, 0.7)
+                                                }
+                                            }
+                                        }
+                                        Rectangle {
+                                            objectName: "layoutPreviewBadge-" + modelData.name
+                                            visible: !modelData.twoPane
+                                            anchors { right: parent.right; bottom: parent.bottom; margins: Theme.paddingSmall }
+                                            width: pdfBadge.width + 2 * Theme.paddingSmall
+                                            height: pdfBadge.height + Theme.paddingSmall
+                                            radius: Theme.paddingSmall
+                                            color: Theme.rgba(Theme.highlightColor, 0.3)
+                                            Label {
+                                                id: pdfBadge
+                                                anchors.centerIn: parent
+                                                text: "PDF"
+                                                font.pixelSize: Theme.fontSizeExtraSmall
+                                            }
+                                        }
+                                    }
+                                    Rectangle {
+                                        objectName: "layoutPreviewPdf-" + modelData.name
+                                        visible: modelData.twoPane
+                                        x: overleafClient.pdfOnLeft ? 0 : parent.width / 2 + Theme.paddingSmall / 2
+                                        width: parent.width / 2 - Theme.paddingSmall / 2
+                                        height: parent.height
+                                        radius: Theme.paddingSmall
+                                        color: Theme.rgba(Theme.primaryColor, 0.2)
+                                        Label {
+                                            anchors.centerIn: parent
+                                            text: "PDF"
+                                            color: Theme.primaryColor
+                                            font.pixelSize: Theme.fontSizeSmall
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Item {
+                            id: optionDetails
+                            y: illustration.height
+                            width: parent.width
+                            height: Math.max(Theme.itemSizeMedium, optionText.height + 2 * Theme.paddingSmall)
+                            Rectangle {
+                                id: selectionIndicator
+                                x: Theme.horizontalPageMargin
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: Theme.paddingLarge
+                                height: width
+                                radius: width / 2
+                                color: "transparent"
+                                border.width: Theme.dp(2)
+                                border.color: layoutOption.selected ? Theme.highlightColor : Theme.secondaryColor
+                                Rectangle {
+                                    anchors.centerIn: parent
+                                    width: parent.width / 2
+                                    height: width
+                                    radius: width / 2
+                                    color: Theme.highlightColor
+                                    visible: layoutOption.selected
+                                }
+                            }
+                            Column {
+                                id: optionText
+                                x: selectionIndicator.x + selectionIndicator.width + Theme.paddingMedium
+                                width: parent.width - x - Theme.horizontalPageMargin
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: Theme.paddingSmall
+                                Label {
+                                    objectName: "layoutOptionTitle-" + modelData.name
+                                    width: parent.width
+                                    text: modelData.title
+                                    color: layoutOption.selected ? Theme.highlightColor : Theme.primaryColor
+                                    wrapMode: Text.Wrap
+                                }
+                                Label {
+                                    width: parent.width
+                                    text: modelData.description
+                                    font.pixelSize: Theme.fontSizeSmall
+                                    color: Theme.secondaryColor
+                                    wrapMode: Text.Wrap
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             TextSwitch {
                 objectName: "pdfOnLeftSetting"
                 width: parent.width
+                visible: overleafClient.twoPaneLayout
+                enabled: !page.portraitLayout
+                opacity: enabled ? 1 : Theme.opacityLow
                 text: qsTr("PDF on the left")
                 description: qsTr("Swap the editor and PDF when displayed side by side.")
                 checked: overleafClient.pdfOnLeft
                 onClicked: overleafClient.pdfOnLeft = checked
+            }
+            SectionHeader { text: qsTr("Editor toolbar") }
+            Label {
+                x: Theme.horizontalPageMargin
+                width: parent.width - 2 * x
+                wrapMode: Text.Wrap
+                color: Theme.secondaryColor
+                text: qsTr("Tap a button to move it between the editor toolbar and More. Swipe or use the arrows to see all buttons.")
+            }
+            Item {
+                id: actionPreviewContainer
+                width: parent.width
+                height: actionPreviewFrame.height
+                readonly property real naturalWidth: page.editorActions.length * Theme.dp(72)
+                    + Theme.dp(36) + Theme.dp(4)
+                readonly property real availableWidth: Math.max(0, width - 2 * Theme.horizontalPageMargin)
+
+                IconButton {
+                    objectName: "editorActionsPreviewPrevious"
+                    x: actionPreviewFrame.x - width
+                    anchors.verticalCenter: actionPreviewFrame.verticalCenter
+                    width: Theme.dp(48)
+                    height: Theme.dp(72)
+                    icon.source: "image://theme/icon-m-left-alt"
+                    Accessible.name: qsTr("Previous toolbar buttons")
+                    visible: actionPreviewScroller.interactive
+                    enabled: actionPreviewScroller.contentX > 0.5
+                    onClicked: actionPreviewScroller.contentX = Math.max(
+                                   0, actionPreviewScroller.contentX
+                                   - Math.max(Theme.dp(72), actionPreviewScroller.width - Theme.dp(72)))
+                }
+                IconButton {
+                    objectName: "editorActionsPreviewNext"
+                    x: actionPreviewFrame.x + actionPreviewFrame.width
+                    anchors.verticalCenter: actionPreviewFrame.verticalCenter
+                    width: Theme.dp(48)
+                    height: Theme.dp(72)
+                    icon.source: "image://theme/icon-m-right-alt"
+                    Accessible.name: qsTr("Next toolbar buttons")
+                    visible: actionPreviewScroller.interactive
+                    enabled: actionPreviewScroller.contentX < actionPreviewScroller.contentWidth - actionPreviewScroller.width - 0.5
+                    onClicked: actionPreviewScroller.contentX = Math.min(
+                                   actionPreviewScroller.contentWidth - actionPreviewScroller.width,
+                                   actionPreviewScroller.contentX
+                                   + Math.max(Theme.dp(72), actionPreviewScroller.width - Theme.dp(72)))
+                }
+                Item {
+                    id: actionPreviewFrame
+                    objectName: "editorActionsPreviewFrame"
+                    x: (parent.width - width) / 2
+                    width: Math.max(0, Math.min(actionPreviewContainer.naturalWidth,
+                                                actionPreviewContainer.availableWidth
+                                                - (actionPreviewContainer.naturalWidth > actionPreviewContainer.availableWidth
+                                                   ? 2 * Theme.dp(48) : 0)))
+                    height: actionPreviewScroller.height + 2 * Theme.paddingSmall
+
+                    Canvas {
+                        id: actionPreviewBackground
+                        objectName: "editorActionsPreviewBackground"
+                        anchors.fill: parent
+                        property color panelColor: Theme.rgba(Theme.primaryColor, 0.20)
+                        property color edgeColor: Theme.rgba(Theme.primaryColor, 0.25)
+                        onPanelColorChanged: requestPaint()
+                        onEdgeColorChanged: requestPaint()
+                        onWidthChanged: requestPaint()
+                        onHeightChanged: requestPaint()
+                        onPaint: {
+                            var ctx = getContext("2d")
+                            ctx.clearRect(0, 0, width, height)
+                            var fadeWidth = Math.min(width, Theme.dp(36))
+                            var fill = ctx.createLinearGradient(0, 0, fadeWidth, 0)
+                            fill.addColorStop(0, "transparent")
+                            fill.addColorStop(1, panelColor)
+                            var edge = ctx.createLinearGradient(0, 0, fadeWidth, 0)
+                            edge.addColorStop(0, "transparent")
+                            edge.addColorStop(1, edgeColor)
+                            var radius = Math.min(Theme.paddingMedium, height / 2)
+                            ctx.beginPath()
+                            ctx.moveTo(0, 0)
+                            ctx.lineTo(width - radius, 0)
+                            ctx.quadraticCurveTo(width, 0, width, radius)
+                            ctx.lineTo(width, height - radius)
+                            ctx.quadraticCurveTo(width, height, width - radius, height)
+                            ctx.lineTo(0, height)
+                            ctx.closePath()
+                            ctx.fillStyle = fill
+                            ctx.fill()
+                            ctx.strokeStyle = edge
+                            ctx.lineWidth = Theme.dp(1)
+                            ctx.stroke()
+                        }
+                    }
+                    Flickable {
+                        id: actionPreviewScroller
+                        objectName: "editorActionsPreviewScroller"
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width
+                        height: actionPreview.height
+                        clip: true
+                        contentWidth: Math.max(width, actionPreviewContainer.naturalWidth)
+                        contentHeight: height
+                        flickableDirection: Flickable.HorizontalFlick
+                        boundsBehavior: Flickable.StopAtBounds
+                        interactive: contentWidth > width
+                        Component.onCompleted: contentX = Math.max(0, contentWidth - width)
+                        onWidthChanged: contentX = Math.max(0, Math.min(contentX, contentWidth - width))
+                        onContentWidthChanged: contentX = Math.max(0, Math.min(contentX, contentWidth - width))
+                        HorizontalScrollDecorator {}
+
+                        Item {
+                            id: actionPreview
+                            objectName: "editorActionsPreview"
+                            parent: actionPreviewScroller.contentItem
+                            width: actionPreviewScroller.contentWidth
+                            height: Theme.dp(72)
+                            Row {
+                                anchors.right: parent.right
+                                anchors.rightMargin: Theme.dp(4)
+                                height: parent.height
+                                Repeater {
+                                    model: page.editorActions
+                                    IconButton {
+                                        objectName: "preview-" + modelData.name
+                                        readonly property real fadeOpacity: {
+                                            // mapToItem() does not track position changes for bindings.
+                                            var scrollPosition = actionPreviewScroller.contentX
+                                            var viewportWidth = actionPreviewScroller.width
+                                            var itemPosition = x
+                                            var center = mapToItem(actionPreviewScroller, width / 2, 0).x
+                                            return Math.max(0, Math.min(1, (center + Theme.dp(16)) / Theme.dp(32)))
+                                        }
+                                        width: Theme.dp(72)
+                                        height: parent.height
+                                        opacity: fadeOpacity * (overleafClient.hiddenEditorActions.indexOf(modelData.name) === -1
+                                                                ? 1 : Theme.opacityLow)
+                                        icon.source: modelData.image ? "" : modelData.icon
+                                        icon.sourceSize: Qt.size(Theme.iconSizeSmallPlus, Theme.iconSizeSmallPlus)
+                                        Image {
+                                            anchors.centerIn: parent
+                                            width: Theme.iconSizeSmallPlus
+                                            height: width
+                                            fillMode: Image.PreserveAspectFit
+                                            source: modelData.image ? modelData.icon : ""
+                                            visible: !!modelData.image
+                                        }
+                                        BibtexIcon {
+                                            anchors.centerIn: parent
+                                            visible: modelData.bibtex === true
+                                            color: parent.down ? Theme.highlightColor : Theme.primaryColor
+                                        }
+                                        onClicked: page.toggleEditorAction(modelData.name)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
             Slider {
                 objectName: "editorFontScaleSetting"
@@ -245,11 +616,19 @@ Page {
                 textFormat: Text.PlainText
                 font.pixelSize: Theme.fontSizeExtraSmall
                 color: Theme.secondaryColor
-                text: qsTr("- Updated interface using the Aurora OS 5 design language.\n- AI suggestions and text generation with OpenRouter.\n- Translation with Reverso and calculations with WolframAlpha.\n- Sci-Hub links and improved project history and access management.")
+                text: qsTr("In this version, Abedul goes beyond being an Overleaf client: local projects and plugins for LaTeX, Typst and Python have been added.\n\n- LaTeX on your device. Create and edit local projects and compile PDFs with the TinyTeX plugin. Two-way navigation between source and PDF is available through SyncTeX.\n- Typst support. A new plugin lets you create and compile Typst projects directly on your device. Syntax highlighting, completion and navigation to compilation errors have been added.\n- Python execution. With the Python plugin, run files and code blocks inside LaTeX and Typst documents with Ctrl+P. Output is displayed in the preview area. Syntax highlighting and completion are available for .py files.\n- Exchange projects with Overleaf. Save a cloud project on your device and upload changes from its linked local copy back to the server.\n- BibTeX from DOI. Get bibliography entries through a dedicated dialog, or type a DOI directly in a .bib file and accept the ready suggestion with Tab.\n- Customizable editor. Choose a separate-page or two-pane layout, place the PDF on the left or right, and move unwanted toolbar actions to the More menu.\n- Easier file management. Create files and folders, open .tex and .py files from other applications, import them into projects, and use consistently styled local and cloud file lists.\n- Fixes. Improved fresh sign-in and cookie clearing, saved-server removal and local project restoration.\n\nThe TinyTeX, Typst and Python plugins are installed separately.\n\nImportant when upgrading from 2.0.0: the package identifier has changed. Version 2.1.0 installs separately from the previous version; accounts, settings and local data are not migrated automatically.")
             }
             SectionHeader {
                 objectName: "aboutReferencesHeading"
                 text: qsTr("References and third-party components")
+            }
+            Label {
+                x: Theme.horizontalPageMargin
+                width: parent.width - 2 * x
+                wrapMode: Text.Wrap
+                font.pixelSize: Theme.fontSizeExtraSmall
+                color: Theme.secondaryColor
+                text: qsTr("This list also includes components of the separately installed TinyTeX, Typst and Python plugins. License notices are included with the corresponding components.")
             }
             Repeater {
                 model: [
@@ -257,7 +636,18 @@ Page {
                     { name: "PDF Viewer (AmberPDF)", url: "https://gitlab.com/omprussia/examples/PdfViewer" },
                     { name: "PDFium", url: "https://github.com/bblanchon/pdfium-binaries" },
                     { name: "libjpeg-turbo", url: "https://github.com/libjpeg-turbo/libjpeg-turbo" },
-                    { name: "RheniumBeta", url: "https://gitlab.com/Danyok/rheniumbeta" }
+                    { name: "RheniumBeta", url: "https://gitlab.com/Danyok/rheniumbeta" },
+                    { name: "SyncTeX", url: "https://github.com/TeX-Live/texlive-source/tree/002dcd3eac30db5c352f53d4181737961cc7ee9a/texk/web2c/synctexdir" },
+                    { name: "zlib", url: "https://zlib.net/" },
+                    { name: "TinyTeX", url: "https://github.com/rstudio/tinytex-releases" },
+                    { name: "TeX Live", url: "https://www.tug.org/texlive/" },
+                    { name: "CM-Super", url: "https://ctan.org/pkg/cm-super" },
+                    { name: "GnuPG (gpgv)", url: "https://gnupg.org/" },
+                    { name: "Typst", url: "https://github.com/typst/typst" },
+                    { name: "CPython (Python)", url: "https://www.python.org/" },
+                    { name: "NumPy", url: "https://numpy.org/" },
+                    { name: "Matplotlib", url: "https://matplotlib.org/" },
+                    { name: "Pillow", url: "https://python-pillow.github.io/" }
                 ]
                 delegate: BackgroundItem {
                     objectName: "aboutReferenceLink"

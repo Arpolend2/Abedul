@@ -2,6 +2,223 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="ru_RU">
 <context>
+    <name>CompileProgress</name>
+    <message><source>TeX Live catalog</source><translation>Каталог TeX Live</translation></message>
+    <message><source>Typst package</source><translation>Пакет Typst</translation></message>
+    <message><source>TeX package information</source><translation>Сведения о пакетах TeX</translation></message>
+    <message><source>Downloading %1…</source><translation>Загрузка %1…</translation></message>
+    <message><source>Compiling…</source><translation>Компиляция…</translation></message>
+    <message><source>Saving…</source><translation>Сохранение…</translation></message>
+    <message><source>%1 / %2 bytes</source><translation>%1 / %2 байт</translation></message>
+    <message><source>%1 bytes</source><translation>%1 байт</translation></message>
+</context>
+<context>
+    <name>LocalProjects</name>
+    <message><source>An item with this name already exists.</source><translation>Объект с таким именем уже существует.</translation></message>
+    <message><source>The selected file URL is invalid.</source><translation>Недопустимый адрес выбранного файла.</translation></message>
+    <message><source>The selected file type is not supported.</source><translation>Тип выбранного файла не поддерживается.</translation></message>
+    <message><source>The required plugin is not installed.</source><translation>Необходимый плагин не установлен.</translation></message>
+    <message><source>The selected file is unavailable or has an unsupported name.</source><translation>Выбранный файл недоступен или его имя не поддерживается.</translation></message>
+    <message><source>The selected file is too large or contains unsupported text.</source><translation>Выбранный файл слишком велик или содержит неподдерживаемый текст.</translation></message>
+    <message><source>Could not create the project folder.</source><translation>Не удалось создать папку проекта.</translation></message>
+    <message><source>Could not find an available project name.</source><translation>Не удалось подобрать свободное имя проекта.</translation></message>
+    <message><source>Could not import the file: %1. The project folder could not be removed.</source><translation>Не удалось импортировать файл: %1. Не удалось удалить папку проекта.</translation></message>
+    <message><source>Could not import the file: %1</source><translation>Не удалось импортировать файл: %1</translation></message>
+    <message><source>The local project type is invalid.</source><translation>Недопустимый тип локального проекта.</translation></message>
+    <message><source>Could not create the project: %1. The project folder could not be removed.</source><translation>Не удалось создать проект: %1. Не удалось удалить папку проекта.</translation></message>
+    <message><source>The project exceeds the compilation snapshot limit.</source><translation>Проект превышает допустимый размер снимка для компиляции.</translation></message>
+    <message><source>The server project identity is incomplete.</source><translation>Не удалось определить проект на сервере.</translation></message>
+    <message><source>Could not read the local project identity: %1</source><translation>Не удалось прочитать данные локального проекта: %1</translation></message>
+    <message><source>Could not read the local project identity.</source><translation>Не удалось прочитать данные локального проекта.</translation></message>
+    <message><source>More than one local copy is linked to this server project.</source><translation>С этим проектом на сервере связаны несколько локальных копий.</translation></message>
+    <message><source>A local copy already exists. Confirm replacement first.</source><translation>Локальная копия уже существует. Сначала подтвердите замену.</translation></message>
+    <message><source>The local copy no longer exists. Try again.</source><translation>Локальная копия больше не существует. Повторите попытку.</translation></message>
+    <message><source>The project archive is unavailable or too large.</source><translation>Архив проекта недоступен или слишком велик.</translation></message>
+    <message><source>The project archive is damaged or unsupported.</source><translation>Архив проекта повреждён или не поддерживается.</translation></message>
+    <message><source>Could not open the project archive.</source><translation>Не удалось открыть архив проекта.</translation></message>
+    <message><source>The project archive is damaged or contains too many files.</source><translation>Архив проекта повреждён или содержит слишком много файлов.</translation></message>
+    <message><source>The project archive contains an unsafe or unsupported file.</source><translation>Архив проекта содержит небезопасный или неподдерживаемый файл.</translation></message>
+    <message><source>The extracted project is too large.</source><translation>Распакованный проект слишком велик.</translation></message>
+    <message><source>Could not create a temporary project folder.</source><translation>Не удалось создать временную папку проекта.</translation></message>
+    <message><source>Could not create a project folder.</source><translation>Не удалось создать папку проекта.</translation></message>
+    <message><source>The project archive contains a damaged file.</source><translation>Архив проекта содержит повреждённый файл.</translation></message>
+    <message><source>Could not write a project file: %1</source><translation>Не удалось записать файл проекта: %1</translation></message>
+    <message><source>Could not record the local project identity: %1</source><translation>Не удалось сохранить данные локального проекта: %1</translation></message>
+    <message><source>The local copy changed while downloading. Try again.</source><translation>Локальная копия изменилась во время загрузки. Повторите попытку.</translation></message>
+    <message><source>Could not access the temporary folder.</source><translation>Не удалось открыть временную папку.</translation></message>
+    <message><source>Could not protect the existing local project.</source><translation>Не удалось сохранить резервную копию локального проекта.</translation></message>
+    <message><source>Could not replace the project. Its previous copy remains at %1.</source><translation>Не удалось заменить проект. Его прежняя копия находится в %1.</translation></message>
+    <message><source>Could not save the project in Documents.</source><translation>Не удалось сохранить проект в «Документах».</translation></message>
+    <message><source>The project was saved, but its previous copy could not be removed from %1.</source><translation>Проект сохранён, но его прежнюю копию не удалось удалить из %1.</translation></message>
+    <message><source>Could not locate the Documents folder.</source><translation>Не удалось найти папку «Документы».</translation></message>
+    <message><source>Could not access the local projects folder.</source><translation>Не удалось открыть папку локальных проектов.</translation></message>
+    <message><source>Enter a valid project name.</source><translation>Введите корректное имя проекта.</translation></message>
+    <message><source>Could not create the project. A folder with this name may already exist.</source><translation>Не удалось создать проект. Возможно, папка с таким именем уже существует.</translation></message>
+    <message><source>Could not create the project: %1. The empty project folder could not be removed.</source><translation>Не удалось создать проект: %1. Не удалось удалить пустую папку проекта.</translation></message>
+    <message><source>Could not create the project: %1</source><translation>Не удалось создать проект: %1</translation></message>
+    <message><source>The local project changed or became inaccessible.</source><translation>Локальный проект изменился или стал недоступен.</translation></message>
+    <message><source>The local project contains an unsupported file name.</source><translation>В локальном проекте есть файл с неподдерживаемым именем.</translation></message>
+    <message><source>The local project contains a symbolic link.</source><translation>Локальный проект содержит символическую ссылку.</translation></message>
+    <message><source>The local project contains too many files.</source><translation>В локальном проекте слишком много файлов.</translation></message>
+    <message><source>The local project contains an unsupported or oversized file.</source><translation>Локальный проект содержит неподдерживаемый или слишком большой файл.</translation></message>
+    <message><source>The local project is too large to upload.</source><translation>Локальный проект слишком велик для выгрузки.</translation></message>
+    <message><source>Could not read a local project file: %1</source><translation>Не удалось прочитать файл локального проекта: %1</translation></message>
+    <message><source>Could not prepare the upload snapshot.</source><translation>Не удалось подготовить снимок для выгрузки.</translation></message>
+    <message><source>Could not write the upload snapshot: %1</source><translation>Не удалось записать снимок для выгрузки: %1</translation></message>
+    <message><source>The local project changed or is too large to upload.</source><translation>Локальный проект изменился или слишком велик для выгрузки.</translation></message>
+    <message><source>The local project changed while it was being read.</source><translation>Локальный проект изменился во время чтения.</translation></message>
+    <message><source>The local copy could not be verified.</source><translation>Не удалось проверить локальную копию.</translation></message>
+    <message><source>Could not create the upload snapshot.</source><translation>Не удалось создать снимок для выгрузки.</translation></message>
+    <message><source>The local copy changed after confirmation. Review it and try again.</source><translation>Локальная копия изменилась после подтверждения. Проверьте её и повторите попытку.</translation></message>
+    <message><source>The local copy changed while preparing the upload. Review it and try again.</source><translation>Локальная копия изменилась при подготовке к выгрузке. Проверьте её и повторите попытку.</translation></message>
+    <message><source>The local project name is invalid.</source><translation>Недопустимое имя локального проекта.</translation></message>
+    <message><source>The local project file path is invalid.</source><translation>Недопустимый путь к файлу локального проекта.</translation></message>
+    <message><source>The local project file changed or became inaccessible.</source><translation>Файл локального проекта изменился или стал недоступен.</translation></message>
+    <message><source>The local project contains an unsupported file.</source><translation>Локальный проект содержит неподдерживаемый файл.</translation></message>
+    <message><source>Select a local file to import.</source><translation>Выберите локальный файл для импорта.</translation></message>
+    <message><source>The selected file is unavailable or too large.</source><translation>Выбранный файл недоступен или слишком велик.</translation></message>
+    <message><source>The selected file name is not supported.</source><translation>Имя выбранного файла не поддерживается.</translation></message>
+    <message><source>The destination is not a regular project file.</source><translation>В месте назначения находится не обычный файл проекта.</translation></message>
+    <message><source>A local project file already exists. Confirm replacement first.</source><translation>Файл проекта уже существует. Сначала подтвердите замену.</translation></message>
+    <message><source>The local project file no longer exists. Try again.</source><translation>Файл локального проекта больше не существует. Повторите попытку.</translation></message>
+    <message><source>The selected file is already in this project folder.</source><translation>Выбранный файл уже находится в этой папке проекта.</translation></message>
+    <message><source>Could not read the selected file: %1</source><translation>Не удалось прочитать выбранный файл: %1</translation></message>
+    <message><source>The selected file changed while it was being imported.</source><translation>Выбранный файл изменился во время импорта.</translation></message>
+    <message><source>Enter a valid file or folder name.</source><translation>Введите корректное имя файла или папки.</translation></message>
+    <message><source>A file or folder with this name already exists.</source><translation>Файл или папка с таким именем уже существует.</translation></message>
+    <message><source>A folder with this name already exists.</source><translation>Папка с таким именем уже существует.</translation></message>
+    <message><source>Could not rename the local project file or folder.</source><translation>Не удалось переименовать файл или папку проекта.</translation></message>
+    <message><source>Could not delete the local project folder.</source><translation>Не удалось удалить папку проекта.</translation></message>
+    <message><source>Could not delete the local project file.</source><translation>Не удалось удалить файл проекта.</translation></message>
+    <message><source>The file is too large or contains unsupported text.</source><translation>Файл слишком велик или содержит неподдерживаемый текст.</translation></message>
+    <message><source>The file changed outside Abedul. Your draft was kept; review it before saving.</source><translation>Файл изменился вне Abedul. Ваш черновик сохранён; проверьте его перед сохранением.</translation></message>
+    <message><source>The file has mixed line endings. Your draft was kept; convert the file before saving.</source><translation>В файле смешаны разные переводы строк. Черновик сохранён; преобразуйте файл перед сохранением.</translation></message>
+    <message><source>The project exceeds the TinyTeX snapshot limit.</source><translation>Проект превышает допустимый для TinyTeX размер снимка.</translation></message>
+    <message><source>The local project changed while preparing the snapshot. Try again.</source><translation>Локальный проект изменился при подготовке снимка. Повторите попытку.</translation></message>
+</context>
+<context>
+    <name>LocalProjectClient</name>
+    <message><source>The local project type is invalid or unavailable.</source><translation>Тип локального проекта недействителен или недоступен.</translation></message>
+    <message><source>The Typst plugin is unavailable.</source><translation>Плагин Typst недоступен.</translation></message>
+    <message><source>Choose a local .typ file to open.</source><translation>Выберите локальный файл .typ для открытия.</translation></message>
+    <message><source>SyncTeX is not available for Typst projects.</source><translation>SyncTeX недоступен для проектов Typst.</translation></message>
+    <message><source>Compile the project before using SyncTeX.</source><translation>Скомпилируйте проект перед использованием SyncTeX.</translation></message>
+    <message><source>SyncTeX data is unavailable.</source><translation>Данные SyncTeX недоступны.</translation></message>
+    <message><source>The project changed after compilation. Compile it again before using SyncTeX.</source><translation>Проект изменился после компиляции. Скомпилируйте его заново перед использованием SyncTeX.</translation></message>
+    <message><source>The source file was not part of the compiled snapshot.</source><translation>Исходный файл не входил в скомпилированный снимок.</translation></message>
+    <message><source>The source changed after compilation. Compile it again before using SyncTeX.</source><translation>Исходный текст изменился после компиляции. Скомпилируйте проект заново перед использованием SyncTeX.</translation></message>
+    <message><source>Choose a local .tex file to open.</source><translation>Выберите локальный файл .tex для открытия.</translation></message>
+    <message><source>The original file is unknown. Your draft was kept.</source><translation>Исходная версия файла неизвестна. Ваш черновик сохранён.</translation></message>
+    <message><source>The file changed outside Abedul. Your draft was kept; review it before saving.</source><translation>Файл изменился вне Abedul. Ваш черновик сохранён; проверьте его перед сохранением.</translation></message>
+</context>
+<context>
+    <name>LocalProjectFilesPage</name>
+    <message><source>Create file</source><translation>Создать файл</translation></message>
+    <message><source>Create file .tex</source><translation>Создать файл .tex</translation></message>
+    <message><source>Create folder</source><translation>Создать папку</translation></message>
+    <message><source>The file import was cancelled.</source><translation>Импорт файла отменён.</translation></message>
+    <message><source>No project files</source><translation>Нет файлов проекта</translation></message>
+    <message><source>Project files</source><translation>Файлы проекта</translation></message>
+    <message><source>Import files</source><translation>Импортировать файлы</translation></message>
+    <message><source>Select files to import</source><translation>Выберите файлы для импорта</translation></message>
+    <message><source>Could not read the selected local file.</source><translation>Не удалось прочитать выбранный локальный файл.</translation></message>
+    <message><source>Replace file</source><translation>Заменить файл</translation></message>
+    <message><source>Replace the existing file %1?</source><translation>Заменить существующий файл %1?</translation></message>
+    <message><source>Rename</source><translation>Переименовать</translation></message>
+    <message><source>Name</source><translation>Имя</translation></message>
+    <message><source>Delete</source><translation>Удалить</translation></message>
+    <message><source>Delete %1 from the project? Folders and their contents will be deleted.</source><translation>Удалить %1 из проекта? Папки и их содержимое также будут удалены.</translation></message>
+    <message><source>Save the current draft before changing project files.</source><translation>Сохраните текущий черновик перед изменением файлов проекта.</translation></message>
+    <message><source>A local draft exists for this document. It was kept; this operation is blocked.</source><translation>Для этого документа есть локальный черновик. Он сохранён, операция отменена.</translation></message>
+    <message><source>Could not save the open document before changing it.</source><translation>Не удалось сохранить открытый документ перед изменением.</translation></message>
+    <message><source>Could not open the file: %1</source><translation>Не удалось открыть файл: %1</translation></message>
+    <message><source>The file was imported, but the open document could not be refreshed.</source><translation>Файл импортирован, но не удалось обновить открытый документ.</translation></message>
+</context>
+<context>
+    <name>TinyTeXDownloadNotification</name>
+    <message><source>Typst packages</source><translation>Пакеты Typst</translation></message>
+    <message><source>Downloading Typst package %1…</source><translation>Скачивание пакета Typst %1…</translation></message>
+    <message><source>Using cached Typst package %1…</source><translation>Используется сохранённый пакет Typst %1…</translation></message>
+    <message><source>Installing Typst package %1…</source><translation>Установка пакета Typst %1…</translation></message>
+    <message><source>Could not install Typst packages: %1</source><translation>Не удалось установить пакеты Typst: %1</translation></message>
+    <message><source>Could not install Typst packages.</source><translation>Не удалось установить пакеты Typst.</translation></message>
+    <message><source>Typst packages installed; compilation finished.</source><translation>Пакеты Typst установлены, компиляция завершена.</translation></message>
+    <message><source>TeX packages</source><translation>Пакеты TeX</translation></message>
+    <message><source>Finding required TeX packages…</source><translation>Поиск необходимых пакетов TeX…</translation></message>
+    <message><source>Downloading TeX package %1…</source><translation>Скачивание пакета TeX %1…</translation></message>
+    <message><source>Downloading TeX package information…</source><translation>Скачивание сведений о пакетах TeX…</translation></message>
+    <message><source>Installing TeX package %1…</source><translation>Установка пакета TeX %1…</translation></message>
+    <message><source>Packages installed. Retrying compilation…</source><translation>Пакеты установлены. Повторная компиляция…</translation></message>
+    <message><source>Could not install TeX packages: %1</source><translation>Не удалось установить пакеты TeX: %1</translation></message>
+    <message><source>Could not install TeX packages.</source><translation>Не удалось установить пакеты TeX.</translation></message>
+    <message><source>Compilation failed: %1</source><translation>Не удалось скомпилировать проект: %1</translation></message>
+    <message><source>TeX packages installed; compilation finished.</source><translation>Пакеты TeX установлены, компиляция завершена.</translation></message>
+    <message><source>%1 %2%</source><translation>%1 %2%</translation></message>
+    <message><source>Abedul closed before the package download finished.</source><translation>Abedul закрыт до завершения загрузки пакетов.</translation></message>
+</context>
+<context>
+    <name>LocalProjectsPage</name>
+    <message><source>Unknown type</source><translation>Неизвестный тип</translation></message>
+    <message><source>Retry Typst connection</source><translation>Повторить подключение к Typst</translation></message>
+    <message><source>Project type</source><translation>Тип проекта</translation></message>
+    <message><source>On device</source><translation>На устройстве</translation></message>
+    <message><source>Settings</source><translation>Настройки</translation></message>
+    <message><source>New project</source><translation>Новый проект</translation></message>
+    <message><source>No local projects</source><translation>Нет локальных проектов</translation></message>
+    <message><source>Project name</source><translation>Название проекта</translation></message>
+    <message><source>Opening and editing local projects is not available yet.</source><translation>Открытие и редактирование локальных проектов пока недоступны.</translation></message>
+    <message><source>Retry plugin connection</source><translation>Повторить подключение к плагину</translation></message>
+    <message><source>Compiling local project…</source><translation>Компиляция локального проекта…</translation></message>
+    <message><source>Compilation finished for “%1”.</source><translation>Компиляция проекта «%1» завершена.</translation></message>
+    <message><source>Delete</source><translation>Удалить</translation></message>
+    <message><source>Deleting project</source><translation>Удаление проекта</translation></message>
+    <message><source>Send to server</source><translation>Отправить на сервер</translation></message>
+    <message><source>Wait for this project to finish compiling before deleting it.</source><translation>Дождитесь окончания компиляции проекта, прежде чем удалять его.</translation></message>
+    <message><source>Close this project before deleting it.</source><translation>Закройте проект перед удалением.</translation></message>
+</context>
+<context>
+    <name>LocalUpload</name>
+    <message><source>No saved local copy is linked to this project.</source><translation>С этим проектом не связана сохранённая локальная копия.</translation></message>
+    <message><source>Local project uploaded. Cloud-only files were left unchanged.</source><translation>Локальный проект выгружен. Файлы, существующие только в облаке, не изменены.</translation></message>
+    <message><source>Upload local copy?</source><translation>Выгрузить локальную копию?</translation></message>
+    <message><source>Upload</source><translation>Выгрузить</translation></message>
+    <message><source>Replace matching cloud files in “%1” with the current local copy? Cloud-only files will be kept. Folders may be created; nothing will be deleted. Unsaved Overleaf drafts remain on this device and may need conflict resolution. A failure can leave some files uploaded.</source><translation>Заменить совпадающие облачные файлы в проекте «%1» текущей локальной копией? Файлы, существующие только в облаке, будут сохранены. Папки могут быть созданы; файлы не удаляются. Несохранённые черновики Overleaf останутся на устройстве, и после выгрузки может потребоваться разрешить конфликт. При сбое часть файлов может успеть выгрузиться.</translation></message>
+</context>
+<context>
+    <name>TypstClient</name>
+    <message><source>Could not receive Typst package download progress.</source><translation>Не удалось получать сведения о загрузке пакетов Typst.</translation></message>
+    <message><source>Could not contact the Typst plugin: %1</source><translation>Не удалось подключиться к плагину Typst: %1</translation></message>
+    <message><source>The Typst plugin returned an invalid response.</source><translation>Плагин Typst вернул некорректный ответ.</translation></message>
+    <message><source>The Typst plugin is not ready.</source><translation>Плагин Typst не готов к работе.</translation></message>
+    <message><source>The local project store is unavailable.</source><translation>Хранилище локальных проектов недоступно.</translation></message>
+    <message><source>The project snapshot or main document is invalid.</source><translation>Снимок проекта или главный документ некорректен.</translation></message>
+    <message><source>Could not compile with Typst: %1</source><translation>Не удалось выполнить компиляцию с помощью Typst: %1</translation></message>
+    <message><source>The Typst plugin returned an oversized response.</source><translation>Плагин Typst вернул слишком большой ответ.</translation></message>
+    <message><source>Typst could not compile the project.</source><translation>Typst не удалось скомпилировать проект.</translation></message>
+    <message><source>Typst compilation failed: %1</source><translation>Не удалось скомпилировать проект Typst: %1</translation></message>
+    <message><source>The Typst plugin returned an invalid PDF.</source><translation>Плагин Typst вернул некорректный PDF.</translation></message>
+    <message><source>Could not access the temporary folder.</source><translation>Не удалось открыть временную папку.</translation></message>
+    <message><source>Could not save the compiled PDF: %1</source><translation>Не удалось сохранить скомпилированный PDF: %1</translation></message>
+</context>
+<context>
+    <name>TinyTeXClient</name>
+    <message><source>This TinyTeX plugin does not support SyncTeX.</source><translation>Этот плагин TinyTeX не поддерживает SyncTeX.</translation></message>
+    <message><source>SyncTeX data is unavailable.</source><translation>Данные SyncTeX недоступны.</translation></message>
+    <message><source>The TinyTeX plugin returned invalid SyncTeX data.</source><translation>Плагин TinyTeX вернул некорректные данные SyncTeX.</translation></message>
+    <message><source>Could not receive TinyTeX package download progress.</source><translation>Не удалось получать сведения о загрузке пакетов TinyTeX.</translation></message>
+    <message><source>Could not contact the TinyTeX plugin: %1</source><translation>Не удалось подключиться к плагину TinyTeX: %1</translation></message>
+    <message><source>The TinyTeX plugin returned an invalid response.</source><translation>Плагин TinyTeX вернул некорректный ответ.</translation></message>
+    <message><source>The TinyTeX plugin is not ready.</source><translation>Плагин TinyTeX не готов к работе.</translation></message>
+    <message><source>The local project store is unavailable.</source><translation>Хранилище локальных проектов недоступно.</translation></message>
+    <message><source>The project snapshot or main document is invalid.</source><translation>Снимок проекта или главный документ некорректен.</translation></message>
+    <message><source>Could not compile with TinyTeX: %1</source><translation>Не удалось выполнить компиляцию с помощью TinyTeX: %1</translation></message>
+    <message><source>The TinyTeX plugin returned an oversized response.</source><translation>Плагин TinyTeX вернул слишком большой ответ.</translation></message>
+    <message><source>TinyTeX could not compile the project.</source><translation>TinyTeX не удалось скомпилировать проект.</translation></message>
+    <message><source>The TinyTeX plugin returned an invalid PDF.</source><translation>Плагин TinyTeX вернул некорректный PDF.</translation></message>
+    <message><source>Could not access the temporary folder.</source><translation>Не удалось открыть временную папку.</translation></message>
+    <message><source>Could not save the compiled PDF: %1</source><translation>Не удалось сохранить скомпилированный PDF: %1</translation></message>
+</context>
+<context>
     <name>CompileOutput</name>
     <message>
         <source>Select a valid main document.</source>
@@ -143,6 +360,32 @@
 </context>
 <context>
     <name>EditorPage</name>
+    <message><source>BibTeX from DOI</source><translation>BibTeX по DOI</translation></message>
+    <message><source>Insert from DOI…</source><translation>Вставить по DOI…</translation></message>
+    <message><source>The document changed or cannot be edited. Request the BibTeX entry again.</source><translation>Документ изменён или недоступен для редактирования. Запросите запись BibTeX ещё раз.</translation></message>
+    <message><source>The citation key already exists. Using %1.</source><translation>Такой ключ цитирования уже существует. Используется %1.</translation></message>
+    <message><source>Open a TeX, Typst or Python document first.</source><translation>Сначала откройте документ TeX, Typst или Python.</translation></message>
+    <message><source>Ctrl+P: Run the Python block under the cursor</source><translation>Ctrl+P: Выполнить блок Python под курсором</translation></message>
+    <message><source>Open a TeX or Typst document first.</source><translation>Сначала откройте документ TeX или Typst.</translation></message>
+    <message><source>Open a TeX document in the current project first.</source><translation>Сначала откройте документ TeX в текущем проекте.</translation></message>
+    <message><source>This code contains the listing closing tag. Add it as a .py file instead.</source><translation>Этот код содержит закрывающий тег блока. Вместо этого добавьте его как файл .py.</translation></message>
+    <message><source>The Python file name cannot be used in a LaTeX listing.</source><translation>Имя файла Python нельзя использовать в команде LaTeX listing.</translation></message>
+    <message><source>The Python plugin is unavailable.</source><translation>Плагин Python недоступен.</translation></message>
+    <message><source>A Python block is already running.</source><translation>Блок Python уже выполняется.</translation></message>
+    <message><source>Place the cursor inside a complete Python block.</source><translation>Поместите курсор внутри полного блока Python.</translation></message>
+    <message><source>Running Python…</source><translation>Выполняется Python…</translation></message>
+    <message><source>Standard output:</source><translation>Стандартный вывод:</translation></message>
+    <message><source>Standard error:</source><translation>Вывод ошибок:</translation></message>
+    <message><source>Python finished without output.</source><translation>Python завершился без вывода.</translation></message>
+    <message><source>Open a .typ file first to select the main document.</source><translation>Сначала откройте файл .typ, чтобы выбрать главный документ.</translation></message>
+    <message><source>SyncTeX is not available for Typst projects.</source><translation>SyncTeX недоступен для проектов Typst.</translation></message>
+    <message><source>Typst draft</source><translation>Черновик Typst</translation></message>
+    <message><source>Write Typst here</source><translation>Введите текст Typst</translation></message>
+    <message><source>Copy</source><translation>Копировать</translation></message>
+    <message><source>Compilation log</source><translation>Журнал компиляции</translation></message>
+    <message><source>SyncTeX is not available for local projects yet.</source><translation>SyncTeX для локальных проектов пока недоступен.</translation></message>
+    <message><source>Changes to %1 are not saved to the file.</source><translation>Изменения в %1 не сохранены в файле.</translation></message>
+    <message><source>The file changed outside Abedul. Your draft was kept; review it before saving.</source><translation>Файл изменился вне Abedul. Ваш черновик сохранён; проверьте его перед сохранением.</translation></message>
     <message><source>Enter what you want to calculate or know about</source><translation>Введите, что нужно вычислить или узнать</translation></message>
     <message><source>Sci-Hub</source><translation>Sci-Hub</translation></message>
     <message><source>DOI or article URL</source><translation>DOI или ссылка на статью</translation></message>
@@ -291,6 +534,14 @@
         <translation>Не удалось вставить дополнение LaTeX.</translation>
     </message>
     <message>
+        <source>Could not read the local project identity.</source>
+        <translation>Не удалось прочитать данные локального проекта.</translation>
+    </message>
+    <message>
+        <source>Could not insert the Python completion.</source>
+        <translation>Не удалось вставить дополнение Python.</translation>
+    </message>
+    <message>
         <source>Opening file…</source>
         <translation>Открытие файла…</translation>
     </message>
@@ -313,6 +564,7 @@
 </context>
 <context>
     <name>LoginPage</name>
+    <message><source>On device</source><translation>На устройстве</translation></message>
     <message><source>Delete</source><translation>Удалить</translation></message>
     <message><source>Delete account</source><translation>Удалить учётную запись</translation></message>
     <message><source>Delete server</source><translation>Удалить сервер</translation></message>
@@ -348,6 +600,11 @@
 </context>
 <context>
     <name>ServerCookieRemoval</name>
+    <message><source>Cannot access browser cookies for a fresh sign-in.</source><translation>Не удалось получить доступ к cookies браузера для нового входа.</translation></message>
+    <message><source>Could not verify browser cookies were cleared for sign-in.</source><translation>Не удалось проверить очистку cookies браузера перед входом.</translation></message>
+    <message><source>Could not clear browser cookies for a fresh sign-in.</source><translation>Не удалось очистить cookies браузера для нового входа.</translation></message>
+    <message><source>Some browser cookies could not be cleared for sign-in.</source><translation>Не удалось очистить некоторые cookies браузера перед входом.</translation></message>
+    <message><source>Clearing browser cookies timed out. Please wait and try again.</source><translation>Время очистки cookies браузера истекло. Подождите и повторите попытку.</translation></message>
     <message><source>Could not verify browser cookie removal. The server was not removed.</source><translation>Не удалось проверить удаление cookies браузера. Сервер не удалён.</translation></message>
     <message><source>Some browser cookies could not be removed. The server was not removed.</source><translation>Не удалось удалить некоторые cookies браузера. Сервер не удалён.</translation></message>
     <message><source>Cannot access browser cookies. Open the sign-in page and try again.</source><translation>Не удалось получить доступ к cookies браузера. Откройте страницу входа и повторите попытку.</translation></message>
@@ -361,6 +618,18 @@
 </context>
 <context>
     <name>OverleafClient</name>
+    <message><source>The file is too large or contains unsupported text.</source><translation>Файл слишком большой или содержит неподдерживаемый текст.</translation></message>
+    <message><source>Could not read the uploaded text file (HTTP %1): %2</source><translation>Не удалось прочитать загруженный текстовый файл (HTTP %1): %2</translation></message>
+    <message><source>Could not prepare the uploaded text file for saving.</source><translation>Не удалось подготовить загруженный текстовый файл к сохранению.</translation></message>
+    <message><source>Could not save the uploaded text file (HTTP %1). Refresh to check the server state; your draft was kept.</source><translation>Не удалось сохранить загруженный текстовый файл (HTTP %1). Обновите список для проверки состояния сервера; черновик сохранён.</translation></message>
+    <message><source>The server returned an invalid create response. Refresh to check the server state.</source><translation>Сервер вернул некорректный ответ при создании. Обновите список, чтобы проверить состояние на сервере.</translation></message>
+    <message><source>Could not receive open-file requests: %1</source><translation>Не удалось принимать запросы на открытие файлов: %1</translation></message>
+    <message><source>Could not save an open draft. The file request was kept.</source><translation>Не удалось сохранить открытый черновик. Запрос на открытие файла сохранён.</translation></message>
+    <message><source>Could not open the file destination menu.</source><translation>Не удалось открыть выбор места для файла.</translation></message>
+    <message><source>The file was imported, but its project could not be opened.</source><translation>Файл импортирован, но не удалось открыть его проект.</translation></message>
+    <message><source>Could not open the file</source><translation>Не удалось открыть файл</translation></message>
+    <message><source>Could not access the temporary folder.</source><translation>Не удалось открыть временную папку.</translation></message>
+    <message><source>The project archive is too large.</source><translation>Архив проекта слишком велик.</translation></message>
     <message><source>Could not load browser cookie removal.</source><translation>Не удалось запустить удаление cookies браузера.</translation></message>
     <message><source>Could not locate the account cache.</source><translation>Не удалось найти кэш учётной записи.</translation></message>
     <message><source>Wait for the current operation before removing the account.</source><translation>Дождитесь завершения операции перед удалением учётной записи.</translation></message>
@@ -425,6 +694,16 @@
     <message><source>Could not create the project (HTTP %1).</source><translation>Не удалось создать проект (HTTP %1).</translation></message>
     <message><source> The project may have been created; refresh before retrying.</source><translation> Возможно, проект создан; обновите список перед повторной попыткой.</translation></message>
     <message><source>The server returned an invalid response. Refresh before retrying.</source><translation>Сервер вернул некорректный ответ. Обновите список перед повторной попыткой.</translation></message>
+    <message><source>Another TeX import is already in progress.</source><translation>Импорт TeX уже выполняется.</translation></message>
+    <message><source>Could not read the selected TeX file.</source><translation>Не удалось прочитать выбранный файл TeX.</translation></message>
+    <message><source>The selected TeX file is too large or is not valid UTF-8.</source><translation>Выбранный файл TeX слишком велик или содержит некорректный текст UTF-8.</translation></message>
+    <message><source>Select a saved Overleaf account and enter a valid project name.</source><translation>Выберите сохранённую учётную запись Overleaf и введите корректное название проекта.</translation></message>
+    <message><source>Could not reconnect to the selected Overleaf account: %1</source><translation>Не удалось подключиться к выбранной учётной записи Overleaf: %1</translation></message>
+    <message><source>The project was created, but its files could not be loaded: %1</source><translation>Проект создан, но не удалось загрузить список его файлов: %1</translation></message>
+    <message><source>The project was created, but the TeX file was not uploaded: %1</source><translation>Проект создан, но файл TeX не загружен: %1</translation></message>
+    <message><source>The project may have been created, but the account could not be refreshed: %1</source><translation>Возможно, проект создан, но не удалось обновить данные учётной записи: %1</translation></message>
+    <message><source>The project may have been created, but it was not found in the refreshed account list.</source><translation>Возможно, проект создан, но не найден в обновлённом списке учётной записи.</translation></message>
+    <message><source>The project was created, but the existing file was not replaced.</source><translation>Проект создан, но существующий файл не заменён.</translation></message>
     <message><source>File operation timed out. Refresh to check the server state.</source><translation>Время операции с файлом истекло. Обновите список, чтобы проверить состояние на сервере.</translation></message>
     <message><source>Invalid file name or project.</source><translation>Недопустимое имя файла или проект.</translation></message>
     <message><source>Could not read the selected local file.</source><translation>Не удалось прочитать выбранный файл на устройстве.</translation></message>
@@ -650,6 +929,25 @@
         <source>The server did not return an authenticated project page.</source>
         <translation>Сервер не вернул страницу проектов для авторизованного пользователя.</translation>
     </message>
+    <message><source>Wait for the current operation before uploading a local project.</source><translation>Дождитесь завершения текущей операции перед выгрузкой локального проекта.</translation></message>
+    <message><source>This operation is not available in the current session.</source><translation>Это действие недоступно в текущем сеансе.</translation></message>
+    <message><source>The local project snapshot is invalid.</source><translation>Снимок локального проекта недействителен.</translation></message>
+    <message><source>The local project snapshot contains an unsupported file name.</source><translation>Снимок локального проекта содержит файл с неподдерживаемым именем.</translation></message>
+    <message><source>A file in the local project snapshot is unavailable or too large.</source><translation>Файл в снимке локального проекта недоступен или слишком велик.</translation></message>
+    <message><source>The local project snapshot is too large to upload.</source><translation>Снимок локального проекта слишком велик для выгрузки.</translation></message>
+    <message><source>The local project snapshot contains too many files.</source><translation>В снимке локального проекта слишком много файлов.</translation></message>
+    <message><source>The account changed before the local project upload began.</source><translation>Учётная запись изменилась до начала выгрузки локального проекта.</translation></message>
+    <message><source>The account or connection changed during the upload.</source><translation>Учётная запись или подключение изменились во время выгрузки.</translation></message>
+    <message><source>A cloud file conflicts with local folder “%1”.</source><translation>Файл в облаке конфликтует с локальной папкой «%1».</translation></message>
+    <message><source>Could not locate the cloud folder for “%1”.</source><translation>Не удалось найти облачную папку для «%1».</translation></message>
+    <message><source>Could not create cloud folder “%1” (HTTP %2): %3</source><translation>Не удалось создать облачную папку «%1» (HTTP %2): %3</translation></message>
+    <message><source>The server created a folder but returned no folder identifier.</source><translation>Сервер создал папку, но не вернул её идентификатор.</translation></message>
+    <message><source>A cloud folder conflicts with local file “%1”.</source><translation>Папка в облаке конфликтует с локальным файлом «%1».</translation></message>
+    <message><source>A file in the upload snapshot disappeared or changed.</source><translation>Файл в снимке для выгрузки исчез или изменился.</translation></message>
+    <message><source>Could not read the upload snapshot: %1</source><translation>Не удалось прочитать снимок для выгрузки: %1</translation></message>
+    <message><source>Could not upload a local file (HTTP %1): %2</source><translation>Не удалось выгрузить локальный файл (HTTP %1): %2</translation></message>
+    <message><source>The server rejected a local file upload.</source><translation>Сервер отклонил выгрузку локального файла.</translation></message>
+    <message><source>Upload stopped after %1 of %2 files; %3 folders were created. Some changes may already be on the server. Refresh the project before retrying. %4</source><translation>Выгрузка остановлена после передачи %1 из %2 файлов; создано папок: %3. Некоторые изменения уже могли попасть на сервер. Обновите проект перед повторной попыткой. %4</translation></message>
 </context>
 <context>
     <name>PdfGeometry</name>
@@ -736,7 +1034,54 @@
     <message><source>Send</source><translation>Отправить</translation></message>
 </context>
 <context>
+    <name>ExternalPythonPage</name>
+    <message><source>Import Python file</source><translation>Импортировать файл Python</translation></message>
+    <message><source>Choose how to add this Python file to the currently open TeX project.</source><translation>Выберите, как добавить файл Python в текущий проект TeX.</translation></message>
+    <message><source>Open a TeX document in a project first. No new project will be created.</source><translation>Сначала откройте документ TeX в проекте. Новый проект создан не будет.</translation></message>
+    <message><source>Open a TeX document in the current project before importing this Python file.</source><translation>Перед импортом этого файла Python откройте документ TeX в текущем проекте.</translation></message>
+    <message><source>Open a TeX document in the current project first.</source><translation>Сначала откройте документ TeX в текущем проекте.</translation></message>
+    <message><source>Could not read the selected .py file.</source><translation>Не удалось прочитать выбранный файл .py.</translation></message>
+    <message><source>Could not insert the Python block.</source><translation>Не удалось вставить блок Python.</translation></message>
+    <message><source>Insert Python block at cursor</source><translation>Вставить блок Python в позицию курсора</translation></message>
+    <message><source>Add .py file and insert a listing reference here</source><translation>Добавить файл .py и вставить здесь ссылку на него</translation></message>
+    <message><source>Could not find an available Python file name.</source><translation>Не удалось подобрать свободное имя файла Python.</translation></message>
+    <message><source>The Python file was added, but its listing reference could not be inserted.</source><translation>Файл Python добавлен, но не удалось вставить ссылку на него.</translation></message>
+    <message><source>The cloud project is offline. Connect or open a local project first.</source><translation>Облачный проект не подключён к сети. Подключитесь или сначала откройте локальный проект.</translation></message>
+    <message><source>Could not open the project file list.</source><translation>Не удалось открыть список файлов проекта.</translation></message>
+    <message><source>Could not add the Python file to the current project.</source><translation>Не удалось добавить файл Python в текущий проект.</translation></message>
+</context>
+<context>
+    <name>ExternalTexPage</name>
+    <message><source>Import TeX file</source><translation>Импортировать файл TeX</translation></message>
+    <message><source>Only the selected .tex file will be copied. The original and neighboring files are not changed, and nothing is compiled automatically.</source><translation>Будет скопирован только выбранный файл .tex. Исходный файл и соседние файлы не изменяются; автоматическая компиляция не запускается.</translation></message>
+    <message><source>Project name</source><translation>Название проекта</translation></message>
+    <message><source>Choose an Overleaf account and a readable TeX file.</source><translation>Выберите учётную запись Overleaf и доступный файл TeX.</translation></message>
+    <message><source>Could not read the selected TeX file.</source><translation>Не удалось прочитать выбранный файл TeX.</translation></message>
+    <message><source>Enter a project name.</source><translation>Введите название проекта.</translation></message>
+    <message><source>There is no available open cloud project.</source><translation>Нет доступного открытого облачного проекта.</translation></message>
+    <message><source>There is no available open device project.</source><translation>Нет доступного открытого проекта на устройстве.</translation></message>
+    <message><source>Could not create a device project from this file.</source><translation>Не удалось создать проект на устройстве из этого файла.</translation></message>
+    <message><source>The project was created, but the project list could not be opened.</source><translation>Проект создан, но не удалось открыть список проектов.</translation></message>
+    <message><source>The file could not be added to the cloud project.</source><translation>Не удалось добавить файл в облачный проект.</translation></message>
+    <message><source>The file could not be added to the device project.</source><translation>Не удалось добавить файл в проект на устройстве.</translation></message>
+    <message><source>Creating the project and uploading the TeX file…</source><translation>Создание проекта и загрузка файла TeX…</translation></message>
+    <message><source>Overleaf</source><translation>Overleaf</translation></message>
+    <message><source>Create a new cloud project in one of your saved accounts, or add this file to the currently open cloud project. TinyTeX is not required.</source><translation>Создайте облачный проект в одной из сохранённых учётных записей или добавьте файл в текущий облачный проект. TinyTeX не требуется.</translation></message>
+    <message><source>Overleaf account</source><translation>Учётная запись Overleaf</translation></message>
+    <message><source>Create new cloud project</source><translation>Создать облачный проект</translation></message>
+    <message><source>Add to current cloud project</source><translation>Добавить в текущий облачный проект</translation></message>
+    <message><source>On device</source><translation>На устройстве</translation></message>
+    <message><source>Install the TinyTeX plugin to create or update TeX projects on the device. Cloud options work without the plugin.</source><translation>Установите плагин TinyTeX, чтобы создавать и изменять проекты TeX на устройстве. Облачные варианты работают без плагина.</translation></message>
+    <message><source>With TinyTeX installed, create a new TeX project on the device or add this file to the currently open device project.</source><translation>После установки TinyTeX можно создать проект TeX на устройстве или добавить файл в текущий проект на устройстве.</translation></message>
+    <message><source>Create new project on device</source><translation>Создать проект на устройстве</translation></message>
+    <message><source>Add to current device project</source><translation>Добавить в текущий проект на устройстве</translation></message>
+    <message><source>Replace file</source><translation>Заменить файл</translation></message>
+    <message><source>Replace the existing file %1?</source><translation>Заменить существующий файл %1?</translation></message>
+</context>
+<context>
     <name>ProjectFilesPage</name>
+    <message><source>Create file .tex</source><translation>Создать файл .tex</translation></message>
+    <message><source>Create folder</source><translation>Создать папку</translation></message>
     <message><source>Pull down to refresh</source><translation>Потяните вниз, чтобы обновить</translation></message>
     <message><source>Upload files</source><translation>Загрузить файлы</translation></message>
     <message><source>Select files to upload</source><translation>Выберите файлы для загрузки</translation></message>
@@ -744,6 +1089,11 @@
     <message><source>Replace the existing file %1?</source><translation>Заменить существующий файл %1?</translation></message>
     <message><source>Could not read the selected local file.</source><translation>Не удалось прочитать выбранный файл.</translation></message>
     <message><source>Could not reopen the replaced document.</source><translation>Не удалось повторно открыть заменённый документ.</translation></message>
+    <message><source>Could not start the TeX file import.</source><translation>Не удалось начать импорт файла TeX.</translation></message>
+    <message><source>TeX file import was cancelled.</source><translation>Импорт файла TeX отменён.</translation></message>
+    <message><source>The TeX file was uploaded, but the open document could not be refreshed.</source><translation>Файл TeX загружен, но не удалось обновить открытый документ.</translation></message>
+    <message><source>The TeX file was uploaded, but the open document could not be refreshed: %1</source><translation>Файл TeX загружен, но не удалось обновить открытый документ: %1</translation></message>
+    <message><source>The TeX file was uploaded, but the project file list could not be refreshed: %1</source><translation>Файл TeX загружен, но не удалось обновить список файлов проекта: %1</translation></message>
     <message><source>Save the current draft before changing project files.</source><translation>Сохраните текущий черновик перед изменением файлов проекта.</translation></message>
     <message><source>Close this document in the editor before changing it.</source><translation>Закройте этот документ в редакторе перед изменением.</translation></message>
     <message><source>Could not save the open document before changing it.</source><translation>Не удалось сохранить открытый документ перед изменением.</translation></message>
@@ -803,6 +1153,22 @@
 </context>
 <context>
     <name>ProjectsPage</name>
+    <message><source>Save on device</source><translation>Сохранить на устройстве</translation></message>
+    <message><source>Upload local copy</source><translation>Выгрузить локальную копию</translation></message>
+    <message><source>No saved local copy is linked to this project.</source><translation>С этим проектом не связана сохранённая локальная копия.</translation></message>
+    <message><source>Uploading local project…</source><translation>Выгрузка локального проекта…</translation></message>
+    <message><source>Local project uploaded. Cloud-only files were left unchanged.</source><translation>Локальный проект выгружен. Файлы, существующие только в облаке, не изменены.</translation></message>
+    <message><source>Upload local copy?</source><translation>Выгрузить локальную копию?</translation></message>
+    <message><source>Upload</source><translation>Выгрузить</translation></message>
+    <message><source>Replace matching cloud files in “%1” with the current local copy? Cloud-only files will be kept. Folders may be created; nothing will be deleted. Unsaved Overleaf drafts remain on this device and may need conflict resolution. A failure can leave some files uploaded.</source><translation>Заменить совпадающие облачные файлы в проекте «%1» текущей локальной копией? Файлы, существующие только в облаке, будут сохранены. Папки могут быть созданы; файлы не удаляются. Несохранённые черновики Overleaf останутся на устройстве, и после выгрузки может потребоваться разрешить конфликт. При сбое часть файлов может успеть выгрузиться.</translation></message>
+    <message><source>Project saved on the device.</source><translation>Проект сохранён на устройстве.</translation></message>
+    <message><source>Saving project on the device…</source><translation>Сохранение проекта на устройстве…</translation></message>
+    <message><source>Another project archive is being downloaded.</source><translation>Уже загружается архив другого проекта.</translation></message>
+    <message><source>Replace local project?</source><translation>Заменить локальный проект?</translation></message>
+    <message><source>Replace</source><translation>Заменить</translation></message>
+    <message><source>Save</source><translation>Сохранить</translation></message>
+    <message><source>Replace the entire local copy of “%1” with the saved server version? Local changes will be lost. Unsaved Overleaf drafts are not included.</source><translation>Заменить всю локальную копию «%1» сохранённой версией с сервера? Локальные изменения будут потеряны. Несохранённые черновики Overleaf не включаются.</translation></message>
+    <message><source>Save the server version of “%1” in Documents? Unsaved Overleaf drafts are not included.</source><translation>Сохранить серверную версию «%1» в «Документах»? Несохранённые черновики Overleaf не включаются.</translation></message>
     <message>
         <source>Connecting in the background…</source>
         <translation>Подключение в фоновом режиме…</translation>
@@ -920,6 +1286,27 @@
 </context>
 <context>
     <name>SettingsPage</name>
+    <message><source>BibTeX from DOI</source><translation>BibTeX по DOI</translation></message>
+    <message><source>Editor toolbar</source><translation>Панель редактора</translation></message>
+    <message><source>Tap a button to move it between the editor toolbar and More. Swipe or use the arrows to see all buttons.</source><translation>Нажмите на кнопку, чтобы переместить её между панелью редактора и меню «Ещё». Пролистайте панель или используйте стрелки, чтобы увидеть все кнопки.</translation></message>
+    <message><source>Previous toolbar buttons</source><translation>Предыдущие кнопки панели</translation></message>
+    <message><source>Next toolbar buttons</source><translation>Следующие кнопки панели</translation></message>
+    <message><source>Download saved project ZIP</source><translation>Скачать сохранённый проект в ZIP</translation></message>
+    <message><source>Open PDF in another app</source><translation>Открыть PDF в другом приложении</translation></message>
+    <message><source>Find and replace</source><translation>Найти и заменить</translation></message>
+    <message><source>Chat</source><translation>Чат</translation></message>
+    <message><source>History</source><translation>История</translation></message>
+    <message><source>Access</source><translation>Доступ</translation></message>
+    <message><source>Comments</source><translation>Комментарии</translation></message>
+    <message><source>Reverso</source><translation>Reverso</translation></message>
+    <message><source>Generate with AI</source><translation>Сгенерировать с ИИ</translation></message>
+    <message><source>Keyboard shortcuts</source><translation>Сочетания клавиш</translation></message>
+    <message><source>Editor layout</source><translation>Вид редактора</translation></message>
+    <message><source>Portrait orientation always uses the focused layout. Your chosen layout returns in landscape.</source><translation>В портретной ориентации всегда используется сфокусированный режим. При повороте вернётся выбранный вами режим.</translation></message>
+    <message><source>Two-pane</source><translation>Двухпанельный</translation></message>
+    <message><source>Focused</source><translation>Сфокусированный</translation></message>
+    <message><source>Show the editor and PDF side by side.</source><translation>Редактор и PDF отображаются рядом.</translation></message>
+    <message><source>Show the editor and PDF on separate pages.</source><translation>Редактор и PDF отображаются на отдельных страницах.</translation></message>
     <message><source>Sci-Hub</source><translation>Sci-Hub</translation></message>
     <message><source>Sci-Hub address</source><translation>Адрес Sci-Hub</translation></message>
     <message><source>Enter a valid HTTPS address without credentials, query or fragment.</source><translation>Введите корректный HTTPS-адрес без учётных данных, параметров и фрагмента.</translation></message>
@@ -944,14 +1331,35 @@
     <message><source>Source repository</source><translation>Репозиторий исходного кода</translation></message>
     <message><source>Could not open the link.</source><translation>Не удалось открыть ссылку.</translation></message>
     <message><source>What's new in this version</source><translation>Что нового в этой версии</translation></message>
-    <message><source>- Updated interface using the Aurora OS 5 design language.
-- AI suggestions and text generation with OpenRouter.
-- Translation with Reverso and calculations with WolframAlpha.
-- Sci-Hub links and improved project history and access management.</source><translation>- Обновлённый интерфейс в стиле ОС Аврора 5.
-- Подсказки ИИ и генерация текста с OpenRouter.
-- Перевод с Reverso и вычисления с WolframAlpha.
-- Ссылки Sci-Hub, улучшенная история проектов и управление доступом.</translation></message>
+    <message><source>In this version, Abedul goes beyond being an Overleaf client: local projects and plugins for LaTeX, Typst and Python have been added.
+
+- LaTeX on your device. Create and edit local projects and compile PDFs with the TinyTeX plugin. Two-way navigation between source and PDF is available through SyncTeX.
+- Typst support. A new plugin lets you create and compile Typst projects directly on your device. Syntax highlighting, completion and navigation to compilation errors have been added.
+- Python execution. With the Python plugin, run files and code blocks inside LaTeX and Typst documents with Ctrl+P. Output is displayed in the preview area. Syntax highlighting and completion are available for .py files.
+- Exchange projects with Overleaf. Save a cloud project on your device and upload changes from its linked local copy back to the server.
+- BibTeX from DOI. Get bibliography entries through a dedicated dialog, or type a DOI directly in a .bib file and accept the ready suggestion with Tab.
+- Customizable editor. Choose a separate-page or two-pane layout, place the PDF on the left or right, and move unwanted toolbar actions to the More menu.
+- Easier file management. Create files and folders, open .tex and .py files from other applications, import them into projects, and use consistently styled local and cloud file lists.
+- Fixes. Improved fresh sign-in and cookie clearing, saved-server removal and local project restoration.
+
+The TinyTeX, Typst and Python plugins are installed separately.
+
+Important when upgrading from 2.0.0: the package identifier has changed. Version 2.1.0 installs separately from the previous version; accounts, settings and local data are not migrated automatically.</source><translation>В этой версии Abedul выходит за рамки клиента Overleaf: добавлены локальные проекты и поддержка плагинов для LaTeX, Typst и Python.
+
+- LaTeX на устройстве. Создавайте и редактируйте локальные проекты, собирайте PDF через плагин TinyTeX. Доступен двусторонний переход между исходником и PDF с помощью SyncTeX.
+- Поддержка Typst. Новый плагин позволяет создавать и собирать Typst-проекты прямо на устройстве. Добавлены подсветка синтаксиса, автодополнение и переход к месту ошибки компиляции.
+- Выполнение Python. С плагином Python запускайте файлы и блоки кода внутри LaTeX- и Typst-документов сочетанием Ctrl+P. Результат отображается в области предпросмотра. Для .py доступны подсветка и автодополнение.
+- Обмен проектами с Overleaf. Сохраняйте облачный проект на устройстве и загружайте изменения связанной локальной копии обратно на сервер.
+- BibTeX по DOI. Получайте библиографические записи через отдельный диалог или вводите DOI прямо в .bib и принимайте готовую подсказку клавишей Tab.
+- Настраиваемый редактор. Выбирайте раздельный или двухпанельный режим, размещайте PDF слева или справа и убирайте ненужные действия панели инструментов в меню «Ещё».
+- Удобнее работать с файлами. Добавлены создание файлов и папок, открытие .tex и .py из других приложений, импорт в проекты и единое оформление локального и облачного файловых списков.
+- Исправления. Улучшены повторный вход и очистка cookies, удаление сохранённых серверов и восстановление локальных проектов.
+
+Плагины TinyTeX, Typst и Python устанавливаются отдельно.
+
+Важно при обновлении с 2.0.0: изменён идентификатор пакета. Версия 2.1.0 устанавливается отдельно от прежней; аккаунты, настройки и локальные данные автоматически не переносятся.</translation></message>
     <message><source>References and third-party components</source><translation>Использованные материалы и сторонние компоненты</translation></message>
+    <message><source>This list also includes components of the separately installed TinyTeX, Typst and Python plugins. License notices are included with the corresponding components.</source><translation>В список также включены компоненты отдельно устанавливаемых плагинов TinyTeX, Typst и Python. Лицензионные уведомления поставляются вместе с соответствующими компонентами.</translation></message>
     <message><source>References and third-party components:</source><translation>Использованные материалы и сторонние компоненты:</translation></message>
     <message><source>This software is based in part on the work of the Independent JPEG Group.</source><translation>Это приложение частично основано на работе Independent JPEG Group.</translation></message>
     <message>
@@ -1133,6 +1541,10 @@
 </context>
 <context>
     <name>WebLoginPage</name>
+    <message><source>Try again</source><translation>Попробовать снова</translation></message>
+    <message><source>Cannot prepare a fresh sign-in. Please restart the application.</source><translation>Не удалось подготовить новый вход. Перезапустите приложение.</translation></message>
+    <message><source>Cannot prepare a fresh sign-in. Please try again.</source><translation>Не удалось подготовить новый вход. Повторите попытку.</translation></message>
+    <message><source>Could not start the browser for a fresh sign-in.</source><translation>Не удалось запустить браузер для нового входа.</translation></message>
     <message>
         <source>View offline accounts</source>
         <translation>Учётные записи без сети</translation>
@@ -1231,5 +1643,59 @@
     <message><source>Sign in to OpenRouter</source><translation>Войти в OpenRouter</translation></message>
     <message><source>Waiting for OpenRouter…</source><translation>Ожидание ответа OpenRouter…</translation></message>
     <message><source>Try again</source><translation>Попробовать снова</translation></message>
+</context>
+<context>
+    <name>LocalSyncTeX</name>
+    <message><source>The SyncTeX snapshot is invalid.</source><translation>Снимок SyncTeX некорректен.</translation></message>
+    <message><source>Could not create a temporary SyncTeX directory.</source><translation>Не удалось создать временную папку SyncTeX.</translation></message>
+    <message><source>Could not save temporary SyncTeX data.</source><translation>Не удалось сохранить временные данные SyncTeX.</translation></message>
+    <message><source>Could not parse the SyncTeX data.</source><translation>Не удалось прочитать данные SyncTeX.</translation></message>
+    <message><source>The SyncTeX source location is invalid.</source><translation>Положение в исходном тексте SyncTeX некорректно.</translation></message>
+    <message><source>SyncTeX did not find a matching location in the PDF.</source><translation>SyncTeX не нашёл соответствующее место в PDF.</translation></message>
+    <message><source>The SyncTeX PDF location is invalid.</source><translation>Положение в PDF для SyncTeX некорректно.</translation></message>
+    <message><source>SyncTeX did not find a matching project source location.</source><translation>SyncTeX не нашёл соответствующее место в исходных файлах проекта.</translation></message>
+</context>
+<context>
+    <name>PythonClient</name>
+    <message><source>The Python block contains a null character.</source><translation>Блок Python содержит нулевой символ.</translation></message>
+    <message><source>The Python block exceeds 256 KiB.</source><translation>Размер блока Python превышает 256 КиБ.</translation></message>
+    <message><source>The Python plugin is not installed.</source><translation>Плагин Python не установлен.</translation></message>
+    <message><source>The Python plugin manifest is invalid.</source><translation>Манифест плагина Python некорректен.</translation></message>
+    <message><source>Could not contact the Python plugin: %1</source><translation>Не удалось связаться с плагином Python: %1</translation></message>
+    <message><source>The Python plugin returned an invalid status.</source><translation>Плагин Python вернул некорректный статус.</translation></message>
+    <message><source>The Python plugin is not ready: %1</source><translation>Плагин Python не готов: %1</translation></message>
+    <message><source>Could not run Python: %1</source><translation>Не удалось запустить Python: %1</translation></message>
+    <message><source>The Python plugin returned an invalid response.</source><translation>Плагин Python вернул некорректный ответ.</translation></message>
+</context>
+<context>
+    <name>ProjectEntityDialog</name>
+    <message><source>Create file</source><translation>Создать файл</translation></message>
+    <message><source>Create folder</source><translation>Создать папку</translation></message>
+    <message><source>Name</source><translation>Имя</translation></message>
+</context>
+<context>
+    <name>DoiClient</name>
+    <message><source>The DOI request timed out. Try again.</source><translation>Истекло время ожидания ответа по DOI. Повторите попытку.</translation></message>
+    <message><source>Enter a valid DOI or a doi.org URL.</source><translation>Введите корректный DOI или ссылку doi.org.</translation></message>
+    <message><source>The DOI response is too large.</source><translation>Ответ сервиса DOI слишком большой.</translation></message>
+    <message><source>The DOI service returned an unsupported redirect.</source><translation>Сервис DOI вернул неподдерживаемое перенаправление.</translation></message>
+    <message><source>DOI not found.</source><translation>DOI не найден.</translation></message>
+    <message><source>Could not retrieve BibTeX (HTTP %1): %2</source><translation>Не удалось получить BibTeX (HTTP %1): %2</translation></message>
+    <message><source>Could not connect to the DOI service: %1</source><translation>Не удалось подключиться к сервису DOI: %1</translation></message>
+    <message><source>The DOI service did not return a valid BibTeX entry.</source><translation>Сервис DOI не вернул корректную запись BibTeX.</translation></message>
+</context>
+<context>
+    <name>DoiCompletion</name>
+    <message><source>Citation key: %1</source><translation>Ключ цитирования: %1</translation></message>
+</context>
+<context>
+    <name>DoiInsertDialog</name>
+    <message><source>This document is read-only.</source><translation>Этот документ доступен только для чтения.</translation></message>
+    <message><source>Insert from DOI…</source><translation>Вставить по DOI…</translation></message>
+    <message><source>Insert</source><translation>Вставить</translation></message>
+    <message><source>DOI or doi.org URL</source><translation>DOI или ссылка doi.org</translation></message>
+    <message><source>Get BibTeX</source><translation>Получить BibTeX</translation></message>
+    <message><source>Loading BibTeX…</source><translation>Загрузка BibTeX…</translation></message>
+    <message><source>The citation key already exists. Using %1.</source><translation>Такой ключ цитирования уже существует. Используется %1.</translation></message>
 </context>
 </TS>

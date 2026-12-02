@@ -13,6 +13,8 @@
 #include <QTemporaryDir>
 #include <QUrlQuery>
 #include <QCryptographicHash>
+#include <QtGui/private/qzipwriter_p.h>
+#include "localprojects.h"
 #include "overleafclient.h"
 #include "overleafhtml.h"
 #include "projectlist.h"
@@ -29,8 +31,22 @@ public:
     int archiveStatus = 200;
     int archiveRequests = 0;
     QByteArray archiveRequest;
+    int folderRequests = 0;
+    QByteArray folderRequest;
+    QByteArray folderResponse = "{\"_id\":\"new-folder\",\"name\":\"chapters\"}";
+    QByteArray rootFolders = "[]";
+    QByteArray rootFiles = "[{\"_id\":\"image\",\"name\":\"image.png\"}]";
+    QByteArray uploadedText = "@book{old,title={Existing}}\n";
+    int docRequests = 0;
+    int docStatus = 200;
+    QByteArray docRequest;
+    QByteArray docResponse = "{\"_id\":\"new-doc\",\"name\":\"new.tex\"}";
+    int uploadRequests = 0;
+    QByteArray uploadRequest;
+    int uploadStatus = 200;
     int createStatus = 200;
     int createRequests = 0;
+    bool projectCreated = false;
     QByteArray createRequest;
     QByteArray createResponse = "{\"project_id\":\"new-project\"}";
     int actionStatus = 200;
@@ -89,7 +105,8 @@ protected:
                 sendFrame("5:::{\"name\":\"joinProjectResponse\",\"args\":[{\"protocolVersion\":2,"
                           "\"project\":{\"rootDoc_id\":\"doc\",\"rootFolder\":[{\"_id\":\"root\","
                           "\"docs\":[{\"_id\":\"doc\",\"name\":\"main.tex\"}],"
-                          "\"fileRefs\":[{\"_id\":\"image\",\"name\":\"image.png\"}],\"folders\":[]}]}}]}");
+                          "\"fileRefs\":" + rootFiles + ",\"folders\":"
+                          + rootFolders + "}]}}]}");
                 return;
             }
             const QRegularExpression lengthPattern(QStringLiteral("(?im)^content-length:\\s*(\\d+)\\s*$"));
@@ -103,21 +120,27 @@ protected:
                 projectRequest = request;
                 body = "<meta name=\"ol-csrfToken\" content=\"test\">"
                        "<meta name=\"ol-user\" content='{&quot;id&quot;:&quot;" + userId + "&quot;}'>";
-            } else if (request.startsWith("GET /project/one HTTP/")) {
+            } else if (request.startsWith("GET /project/one HTTP/")
+                       || request.startsWith("GET /project/new-project HTTP/")) {
                 body = "<meta name=\"ol-csrfToken\" content=\"test\">";
-            } else if (request.startsWith("GET /project/one/entities HTTP/")) {
+            } else if (request.startsWith("GET /project/") && request.contains("/entities HTTP/")) {
                 body = "{\"entities\":[{\"path\":\"/main.tex\",\"type\":\"doc\"},"
                        "{\"path\":\"/image.png\",\"type\":\"file\"}]}";
             } else if (request.startsWith("GET /socket.io/1/?")) {
                 body = "sid:15:60:websocket";
             } else if (request.startsWith("GET /project/one/file/image HTTP/")) {
                 body = "image bytes";
+            } else if (request.startsWith("GET /project/one/file/text-file HTTP/")) {
+                body = uploadedText;
             } else if (request.startsWith("POST /project/one/compile HTTP/")) {
                 body = "{\"status\":\"success\",\"outputFiles\":[{\"type\":\"pdf\",\"url\":\"/project/one/output/output.pdf\"}]}";
             } else if (request.startsWith("GET /project/one/output/output.pdf HTTP/")) {
                 body = "%PDF-test";
             } else if (request.startsWith("POST /api/project HTTP/")) {
-                body = "{\"projects\":[{\"id\":\"one\",\"name\":\"My Project\",\"accessLevel\":\"owner\"}]}";
+                body = projectCreated
+                        ? "{\"projects\":[{\"id\":\"new-project\",\"name\":\"Imported\",\"accessLevel\":\"owner\"},"
+                          "{\"id\":\"one\",\"name\":\"My Project\",\"accessLevel\":\"owner\"}]}"
+                        : "{\"projects\":[{\"id\":\"one\",\"name\":\"My Project\",\"accessLevel\":\"owner\"}]}";
                 if (projectsStatus == 503) status = "503 Service Unavailable";
             } else if (request.startsWith("GET /project/one/threads HTTP/")) {
                 body = "{}";
@@ -137,6 +160,29 @@ protected:
                     status = "503 Service Unavailable";
                 else if (archiveStatus == 302)
                     status = "302 Found";
+            } else if (request.startsWith("POST /project/one/doc HTTP/")) {
+                ++docRequests;
+                docRequest = request;
+                body = docResponse;
+                if (docStatus == 503)
+                    status = "503 Service Unavailable";
+            } else if (request.startsWith("POST /project/one/folder HTTP/")) {
+                ++folderRequests;
+                folderRequest = request;
+                body = folderResponse;
+            } else if (request.startsWith("POST /project/") && request.contains("/upload?folder_id=")) {
+                ++uploadRequests;
+                uploadRequest = request;
+                body = "{\"success\":true}";
+                if (uploadStatus == 503)
+                    status = "503 Service Unavailable";
+                else if (request.contains("filename=\"refs.")) {
+                    const QByteArray multipart = request.mid(headersEnd);
+                    const int start = multipart.indexOf("\r\n\r\n") + 4;
+                    const int end = multipart.indexOf("\r\n--", start);
+                    if (start >= 4 && end >= start)
+                        uploadedText = multipart.mid(start, end - start);
+                }
             } else if (request.startsWith("POST /project/one/trash HTTP/")
                        || request.startsWith("DELETE /project/one/trash HTTP/")
                        || request.startsWith("DELETE /project/one HTTP/")) {
@@ -172,8 +218,102 @@ private slots:
     void createsTextOperations();
     void preservesHandshakeCookies();
     void remembersServerHistory();
+    void remembersLocalSection();
     void downloadsProjectArchive();
+    void importsExternalTexIntoSelectedAccount();
+    void createsProjectEntities();
+    void uploadsLocalProjectWithoutDeletingCloudFiles();
+    void editsUploadedBibliography();
 };
+
+void ProjectListTests::editsUploadedBibliography()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    struct Restore {
+        QMap<QByteArray, QByteArray> variables;
+        QSslConfiguration ssl = QSslConfiguration::defaultConfiguration();
+        QString organization = QCoreApplication::organizationName();
+        QString application = QCoreApplication::applicationName();
+        ~Restore() {
+            for (auto it = variables.cbegin(); it != variables.cend(); ++it)
+                qputenv(it.key().constData(), it.value());
+            QSslConfiguration::setDefaultConfiguration(ssl);
+            QCoreApplication::setOrganizationName(organization);
+            QCoreApplication::setApplicationName(application);
+        }
+    } restore;
+    QCoreApplication::setOrganizationName(QStringLiteral("AbedulTest"));
+    QCoreApplication::setApplicationName(QStringLiteral("Bibliography"));
+    for (const QByteArray &key : {QByteArray("HOME"), QByteArray("XDG_CONFIG_HOME"),
+                                 QByteArray("XDG_CACHE_HOME"), QByteArray("XDG_DATA_HOME")}) {
+        restore.variables.insert(key, qgetenv(key.constData()));
+        const QString path = QDir(directory.path()).filePath(QString::fromLatin1(key));
+        QVERIFY(QDir().mkpath(path));
+        qputenv(key.constData(), path.toUtf8());
+    }
+    const QString keyPath = QDir(directory.path()).filePath(QStringLiteral("key.pem"));
+    const QString certPath = QDir(directory.path()).filePath(QStringLiteral("cert.pem"));
+    QProcess openssl;
+    openssl.start(QStringLiteral("openssl"), {QStringLiteral("req"), QStringLiteral("-x509"),
+        QStringLiteral("-newkey"), QStringLiteral("rsa:2048"), QStringLiteral("-nodes"),
+        QStringLiteral("-keyout"), keyPath, QStringLiteral("-out"), certPath,
+        QStringLiteral("-days"), QStringLiteral("1"), QStringLiteral("-subj"), QStringLiteral("/CN=localhost")});
+    QVERIFY(openssl.waitForFinished());
+    QCOMPARE(openssl.exitCode(), 0);
+    QFile certificate(certPath), privateKey(keyPath);
+    QVERIFY(certificate.open(QIODevice::ReadOnly));
+    QVERIFY(privateKey.open(QIODevice::ReadOnly));
+    ArchiveServer server;
+    server.certificate = QSslCertificate(&certificate);
+    server.key = QSslKey(&privateKey, QSsl::Rsa);
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    QSslConfiguration trusted = restore.ssl;
+    trusted.setCaCertificates(QList<QSslCertificate>() << server.certificate);
+    trusted.setProtocol(QSsl::TlsV1_2);
+    QSslConfiguration::setDefaultConfiguration(trusted);
+    OverleafClient client;
+    QVERIFY(client.setServer(QStringLiteral("https://localhost:%1").arg(server.serverPort())));
+    client.finishBrowserLogin({QVariantMap{{QStringLiteral("name"), QStringLiteral("session")},
+                                         {QStringLiteral("value"), QStringLiteral("test")}}});
+    QTRY_VERIFY(!client.busy());
+    QVERIFY2(client.authenticated(), qPrintable(client.error()));
+    for (const QString &extension : {QStringLiteral("bib"), QStringLiteral("BIB"), QStringLiteral("py")}) {
+        const QString path = QStringLiteral("/refs.") + extension;
+        server.rootFiles = "[{\"_id\":\"text-file\",\"name\":\"refs." + extension.toUtf8() + "\"}]";
+        const QString original = QString::fromUtf8(server.uploadedText);
+        client.openProjectSource(QStringLiteral("one"), path);
+        QTRY_VERIFY(!client.sourceBusy());
+        QVERIFY2(client.sourceError().isEmpty(), qPrintable(client.sourceError()));
+        QCOMPARE(client.sourcePath(), path);
+        QCOMPARE(client.sourceText(), original);
+        QSignalSpy saved(&client, SIGNAL(sourceSaved(QString,QString)));
+        const QString updated = original + QStringLiteral("\n@article{new,title={From DOI}}\n");
+        client.saveProjectSource(QStringLiteral("one"), path, original, true, updated);
+        QTRY_VERIFY(!client.sourceBusy());
+        QVERIFY2(client.sourceError().isEmpty(), qPrintable(client.sourceError()));
+        QCOMPARE(saved.size(), 1);
+        QCOMPARE(server.uploadedText, updated.toUtf8());
+        QVERIFY(server.uploadRequest.toLower().contains("x-csrf-token: test"));
+        QVERIFY(server.uploadRequest.contains("filename=\"refs." + extension.toUtf8() + "\""));
+        QTRY_VERIFY(!client.filesBusy());
+        client.openProjectSource(QStringLiteral("one"), path);
+        QTRY_VERIFY(!client.sourceBusy());
+        QCOMPARE(client.sourceText(), updated);
+        const int uploads = server.uploadRequests;
+        server.uploadedText = "@book{remote,title={Remote change}}\n";
+        client.saveProjectSource(QStringLiteral("one"), path, updated, true, QStringLiteral("stale draft"));
+        QTRY_VERIFY(!client.sourceBusy());
+        QVERIFY(!client.sourceError().isEmpty());
+        QCOMPARE(server.uploadRequests, uploads);
+        QCOMPARE(saved.size(), 1);
+        server.uploadedText = QByteArray("not\0text", 8);
+        client.openProjectSource(QStringLiteral("one"), path);
+        QTRY_VERIFY(!client.sourceBusy());
+        QVERIFY(!client.sourceError().isEmpty());
+        server.uploadedText = "@book{old,title={Existing}}\n";
+    }
+}
 
 void ProjectListTests::downloadsProjectArchive()
 {
@@ -323,6 +463,84 @@ void ProjectListTests::downloadsProjectArchive()
     file.close();
     QVERIFY(file.remove());
 
+    QByteArray localArchive;
+    QString temporaryArchive;
+    QSignalSpy localDownloaded(&client, SIGNAL(localArchiveDownloaded(QString,QString,QString,QString,QString,bool)));
+    const QMetaObject::Connection archiveObserver =
+            connect(&client, &OverleafClient::localArchiveDownloaded, &client,
+            [&](const QString &serverAddress, const QString &userId, const QString &projectId,
+                const QString &name, const QString &path, bool overwrite) {
+        QCOMPARE(serverAddress, client.server());
+        QCOMPARE(userId, QStringLiteral("user-one"));
+        QCOMPARE(projectId, QStringLiteral("one"));
+        QCOMPARE(name, QStringLiteral("My Project"));
+        QVERIFY(overwrite);
+        temporaryArchive = path;
+        QFile archive(path);
+        QVERIFY(archive.open(QIODevice::ReadOnly));
+        localArchive = archive.readAll();
+    });
+    client.downloadProjectForLocal(QStringLiteral("one"), true);
+    QTRY_VERIFY(!client.archiveBusy());
+    QCOMPARE(localDownloaded.size(), 1);
+    QCOMPARE(localArchive, server.archive);
+    QVERIFY(!QFileInfo::exists(temporaryArchive));
+    QCOMPARE(downloaded.size(), 1);
+    disconnect(archiveObserver);
+
+    const QString zipPath = QDir(directory.path()).filePath(QStringLiteral("source.zip"));
+    {
+        QZipWriter zip(zipPath);
+        zip.addFile(QStringLiteral("main.tex"), QByteArray("server document"));
+        zip.close();
+        QCOMPARE(zip.status(), QZipWriter::NoError);
+    }
+    QFile zipFile(zipPath);
+    QVERIFY(zipFile.open(QIODevice::ReadOnly));
+    server.archive = zipFile.readAll();
+    zipFile.close();
+    LocalProjects localProjects(QString(), directory.path());
+    bool imported = false;
+    connect(&client, &OverleafClient::localArchiveDownloaded, &localProjects,
+            [&](const QString &address, const QString &userId, const QString &id,
+                const QString &name, const QString &path, bool overwrite) {
+        imported = localProjects.importServerArchive(address, userId, id, name, path, overwrite);
+    });
+    client.downloadProjectForLocal(QStringLiteral("one"), false);
+    QTRY_VERIFY(!client.archiveBusy());
+    QVERIFY2(imported, qPrintable(localProjects.error()));
+    QFile localFile(QDir(directory.path()).filePath(QStringLiteral("Abedul/My Project/main.tex")));
+    QVERIFY(localFile.open(QIODevice::ReadOnly));
+    QCOMPARE(localFile.readAll(), QByteArray("server document"));
+    localFile.close();
+
+    imported = true;
+    client.downloadProjectForLocal(QStringLiteral("one"), false);
+    QTRY_VERIFY(!client.archiveBusy());
+    QVERIFY(!imported);
+    QVERIFY(!localProjects.error().isEmpty());
+    QVERIFY(localFile.open(QIODevice::ReadOnly));
+    QCOMPARE(localFile.readAll(), QByteArray("server document"));
+    localFile.close();
+
+    server.archive = QByteArray("PK\003\004broken", 10);
+    imported = true;
+    client.downloadProjectForLocal(QStringLiteral("one"), true);
+    QTRY_VERIFY(!client.archiveBusy());
+    QVERIFY(!imported);
+    QVERIFY(!localProjects.error().isEmpty());
+    QVERIFY(localFile.open(QIODevice::ReadOnly));
+    QCOMPARE(localFile.readAll(), QByteArray("server document"));
+    localFile.close();
+
+    server.archiveStatus = 503;
+    imported = false;
+    client.downloadProjectForLocal(QStringLiteral("one"), true);
+    QTRY_VERIFY(!client.archiveBusy());
+    QVERIFY(!imported);
+    QVERIFY(client.archiveError().contains(QStringLiteral("503")));
+    server.archiveStatus = 200;
+
     server.archive = "<html>not an archive</html>";
     client.downloadProjectArchive(QStringLiteral("one"));
     QTRY_VERIFY(!client.archiveBusy());
@@ -400,7 +618,6 @@ void ProjectListTests::downloadsProjectArchive()
     QTRY_VERIFY(!second.busy());
     QVERIFY(second.authenticated());
     QCOMPARE(second.cachedAccounts().size(), 2);
-
     ArchiveServer otherServer;
     otherServer.certificate = server.certificate;
     otherServer.key = server.key;
@@ -546,6 +763,350 @@ void ProjectListTests::downloadsProjectArchive()
     QVERIFY(offline.cachedAccounts().isEmpty());
     QVERIFY(!offline.autoRestoreServer());
     QVERIFY(!offline.authenticated());
+}
+
+void ProjectListTests::createsProjectEntities()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    struct Restore {
+        QMap<QByteArray, QByteArray> variables;
+        QSslConfiguration ssl = QSslConfiguration::defaultConfiguration();
+        QString organization = QCoreApplication::organizationName();
+        QString application = QCoreApplication::applicationName();
+        ~Restore() {
+            for (auto it = variables.cbegin(); it != variables.cend(); ++it)
+                qputenv(it.key().constData(), it.value());
+            QSslConfiguration::setDefaultConfiguration(ssl);
+            QCoreApplication::setOrganizationName(organization);
+            QCoreApplication::setApplicationName(application);
+        }
+    } restore;
+    QCoreApplication::setOrganizationName(QStringLiteral("AbedulTest"));
+    QCoreApplication::setApplicationName(QStringLiteral("ProjectCreation"));
+    for (const QByteArray &key : {QByteArray("HOME"), QByteArray("XDG_CONFIG_HOME"),
+                                 QByteArray("XDG_CACHE_HOME"), QByteArray("XDG_DATA_HOME")}) {
+        restore.variables.insert(key, qgetenv(key.constData()));
+        const QString path = QDir(directory.path()).filePath(QString::fromLatin1(key));
+        QVERIFY(QDir().mkpath(path));
+        qputenv(key.constData(), path.toUtf8());
+    }
+    const QString keyPath = QDir(directory.path()).filePath("key.pem");
+    const QString certPath = QDir(directory.path()).filePath("cert.pem");
+    QProcess openssl;
+    openssl.start("openssl", {"req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout",
+                              keyPath, "-out", certPath, "-days", "1", "-subj", "/CN=localhost"});
+    QVERIFY(openssl.waitForFinished());
+    QCOMPARE(openssl.exitCode(), 0);
+    QFile certFile(certPath), keyFile(keyPath);
+    QVERIFY(certFile.open(QIODevice::ReadOnly));
+    QVERIFY(keyFile.open(QIODevice::ReadOnly));
+    ArchiveServer server;
+    server.certificate = QSslCertificate(&certFile);
+    server.key = QSslKey(&keyFile, QSsl::Rsa);
+    server.rootFolders = "[{\"_id\":\"chapter-id\",\"name\":\"chapters\",\"docs\":[],\"fileRefs\":[],\"folders\":[]}]";
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    QSslConfiguration trusted = restore.ssl;
+    trusted.setCaCertificates(QList<QSslCertificate>() << server.certificate);
+    trusted.setProtocol(QSsl::TlsV1_2);
+    QSslConfiguration::setDefaultConfiguration(trusted);
+    OverleafClient client;
+    QVERIFY(client.setServer(QStringLiteral("https://localhost:%1").arg(server.serverPort())));
+    client.finishBrowserLogin({QVariantMap{{"name", "session"}, {"value", "test"}}});
+    QTRY_VERIFY(!client.busy());
+    QVERIFY2(client.authenticated(), qPrintable(client.error()));
+    client.loadProjectFiles("one");
+    QTRY_VERIFY(!client.filesBusy());
+    QSignalSpy finished(&client, SIGNAL(projectFileOperationFinished(QString,QString,QString,QString)));
+    client.createProjectEntity("one", "/chapters", "doc", "new.tex");
+    QTRY_COMPARE(finished.size(), 1);
+    QTRY_VERIFY(!client.filesBusy());
+    QCOMPARE(server.docRequests, 1);
+    const QJsonObject body = QJsonDocument::fromJson(server.docRequest.mid(
+                server.docRequest.indexOf("\r\n\r\n") + 4)).object();
+    QCOMPARE(body.value("parent_folder_id").toString(), QString("chapter-id"));
+    QCOMPARE(body.value("name").toString(), QString("new.tex"));
+    QVERIFY(server.docRequest.toLower().contains("x-csrf-token: test"));
+    QCOMPARE(finished.first().at(1).toString(), QString("/chapters/new.tex"));
+    QCOMPARE(finished.first().at(2).toString(), QString("doc"));
+    client.createProjectEntity("one", "/chapters", "folder", "nested");
+    QTRY_COMPARE(finished.size(), 2);
+    QTRY_VERIFY(!client.filesBusy());
+    QCOMPARE(server.folderRequests, 1);
+    const QJsonObject folder = QJsonDocument::fromJson(server.folderRequest.mid(
+                server.folderRequest.indexOf("\r\n\r\n") + 4)).object();
+    QCOMPARE(folder.value("parent_folder_id").toString(), QString("chapter-id"));
+    QCOMPARE(folder.value("name").toString(), QString("nested"));
+    client.createProjectEntity("one", "/", "doc", "main.tex");
+    QTRY_VERIFY(!client.sourceBusy());
+    QVERIFY(!client.filesError().isEmpty());
+    QCOMPARE(server.docRequests, 1);
+    client.createProjectEntity("one", "/", "folder", "chapters");
+    QTRY_VERIFY(!client.sourceBusy());
+    QVERIFY(!client.filesError().isEmpty());
+    QCOMPARE(server.folderRequests, 1);
+    server.docStatus = 503;
+    client.createProjectEntity("one", "/", "doc", "failed.tex");
+    QTRY_VERIFY(!client.sourceBusy());
+    QVERIFY(client.filesError().contains("503"));
+    QCOMPARE(finished.size(), 2);
+    server.docStatus = 200;
+    server.docResponse = "{}";
+    client.createProjectEntity("one", "/", "doc", "uncertain.tex");
+    QTRY_VERIFY(!client.sourceBusy());
+    QVERIFY(!client.filesError().isEmpty());
+    QCOMPARE(finished.size(), 2);
+}
+
+void ProjectListTests::importsExternalTexIntoSelectedAccount()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    struct RestoreEnvironment {
+        QByteArray home = qgetenv("HOME");
+        QByteArray config = qgetenv("XDG_CONFIG_HOME");
+        QByteArray cache = qgetenv("XDG_CACHE_HOME");
+        QByteArray data = qgetenv("XDG_DATA_HOME");
+        QString organization = QCoreApplication::organizationName();
+        QString application = QCoreApplication::applicationName();
+        QSslConfiguration ssl = QSslConfiguration::defaultConfiguration();
+        ~RestoreEnvironment() {
+            qputenv("HOME", home);
+            qputenv("XDG_CONFIG_HOME", config);
+            qputenv("XDG_CACHE_HOME", cache);
+            qputenv("XDG_DATA_HOME", data);
+            QCoreApplication::setOrganizationName(organization);
+            QCoreApplication::setApplicationName(application);
+            QSslConfiguration::setDefaultConfiguration(ssl);
+        }
+    } restore;
+    QCoreApplication::setOrganizationName(QStringLiteral("AbedulTest"));
+    QCoreApplication::setApplicationName(QStringLiteral("ExternalTexImportTest"));
+    qputenv("HOME", directory.path().toUtf8());
+    qputenv("XDG_CONFIG_HOME", QDir(directory.path()).filePath(QStringLiteral("config")).toUtf8());
+    qputenv("XDG_CACHE_HOME", QDir(directory.path()).filePath(QStringLiteral("cache")).toUtf8());
+    qputenv("XDG_DATA_HOME", QDir(directory.path()).filePath(QStringLiteral("data")).toUtf8());
+
+    const QString keyPath = QDir(directory.path()).filePath(QStringLiteral("key.pem"));
+    const QString certPath = QDir(directory.path()).filePath(QStringLiteral("cert.pem"));
+    QProcess openssl;
+    openssl.start(QStringLiteral("openssl"),
+                  {QStringLiteral("req"), QStringLiteral("-x509"), QStringLiteral("-newkey"),
+                   QStringLiteral("rsa:2048"), QStringLiteral("-nodes"), QStringLiteral("-keyout"),
+                   keyPath, QStringLiteral("-out"), certPath, QStringLiteral("-days"),
+                   QStringLiteral("1"), QStringLiteral("-subj"), QStringLiteral("/CN=localhost")});
+    QVERIFY(openssl.waitForFinished());
+    QCOMPARE(openssl.exitCode(), 0);
+    QFile certFile(certPath);
+    QFile keyFile(keyPath);
+    QVERIFY(certFile.open(QIODevice::ReadOnly));
+    QVERIFY(keyFile.open(QIODevice::ReadOnly));
+    ArchiveServer server;
+    server.certificate = QSslCertificate(&certFile);
+    server.key = QSslKey(&keyFile, QSsl::Rsa);
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    QSslConfiguration trusted = restore.ssl;
+    trusted.setCaCertificates(QList<QSslCertificate>() << server.certificate);
+    // Qt 5.6's TLS 1.3 PSK callback can deadlock against the in-process server.
+    trusted.setProtocol(QSsl::TlsV1_2);
+    QSslConfiguration::setDefaultConfiguration(trusted);
+
+    OverleafClient client;
+    QVERIFY(client.setServer(QStringLiteral("https://localhost:%1").arg(server.serverPort())));
+    client.finishBrowserLogin({QVariantMap{{QStringLiteral("name"), QStringLiteral("session")},
+                                           {QStringLiteral("value"), QStringLiteral("first")}}});
+    QTRY_VERIFY(!client.busy());
+    QVERIFY2(client.authenticated(), qPrintable(client.error()));
+    server.userId = "another-user";
+    OverleafClient second;
+    QVERIFY(second.setServer(client.server()));
+    second.finishBrowserLogin({QVariantMap{{QStringLiteral("name"), QStringLiteral("session")},
+                                           {QStringLiteral("value"), QStringLiteral("second")}}});
+    QTRY_VERIFY(!second.busy());
+    QVERIFY2(second.authenticated(), qPrintable(second.error()));
+    QCOMPARE(second.cachedAccounts().size(), 2);
+    client.refreshProjects();
+    QTRY_VERIFY(!client.busy());
+    QCOMPARE(client.cachedAccounts().first().toMap().value(QStringLiteral("userId")).toString(),
+             QStringLiteral("user-one"));
+
+    const QString texPath = QDir(directory.path()).filePath(QStringLiteral("selected.tex"));
+    QFile texFile(texPath);
+    const QByteArray texContent("\\documentclass{article}\nselected source\n");
+    QVERIFY(texFile.open(QIODevice::WriteOnly));
+    QCOMPARE(texFile.write(texContent), qint64(texContent.size()));
+    texFile.close();
+    const QString activeServer = client.server();
+    const QVariantList savedAccounts = client.cachedAccounts();
+    const QString rememberedServer = QSettings().value(QStringLiteral("lastServer")).toString();
+    const QStringList rememberedServers = QSettings().value(QStringLiteral("servers")).toStringList();
+    QSignalSpy importFinished(&client, SIGNAL(externalTexProjectImportFinished(bool,QString,QString)));
+    server.projectCreated = true;
+    QVERIFY(client.createProjectFromExternalTex(second.server(), QStringLiteral("another-user"),
+                                                 QStringLiteral("Imported"), QUrl::fromLocalFile(texPath)));
+    QTRY_COMPARE(importFinished.size(), 1);
+    QVERIFY2(importFinished.first().at(0).toBool(),
+             qPrintable(importFinished.first().at(2).toString()));
+    QCOMPARE(importFinished.first().at(1).toString(), QStringLiteral("new-project"));
+    QCOMPARE(client.server(), activeServer);
+    QCOMPARE(client.userId(), QStringLiteral("user-one"));
+    QCOMPARE(client.cachedAccounts(), savedAccounts);
+    QCOMPARE(QSettings().value(QStringLiteral("lastServer")).toString(), rememberedServer);
+    QCOMPARE(QSettings().value(QStringLiteral("servers")).toStringList(), rememberedServers);
+    QVERIFY(server.createRequest.toLower().contains("cookie: session=second"));
+    QCOMPARE(server.uploadRequests, 1);
+    QVERIFY(server.uploadRequest.toLower().contains("cookie: session=second"));
+    QVERIFY(server.uploadRequest.contains(texContent));
+    QVERIFY(texFile.open(QIODevice::ReadOnly));
+    QCOMPARE(texFile.readAll(), texContent);
+    texFile.close();
+
+    server.uploadStatus = 503;
+    QVERIFY(client.createProjectFromExternalTex(second.server(), QStringLiteral("another-user"),
+                                                 QStringLiteral("Partial"), QUrl::fromLocalFile(texPath)));
+    QTRY_COMPARE(importFinished.size(), 2);
+    QVERIFY(!importFinished.last().at(0).toBool());
+    QCOMPARE(importFinished.last().at(1).toString(), QStringLiteral("new-project"));
+    QVERIFY(importFinished.last().at(2).toString().contains(QStringLiteral("not uploaded")));
+    QVERIFY(!client.externalTexProjectImportBusy());
+    QTRY_VERIFY(client.findChildren<OverleafClient *>().isEmpty());
+    QCOMPARE(importFinished.size(), 2);
+    QCOMPARE(client.server(), activeServer);
+    QCOMPARE(client.userId(), QStringLiteral("user-one"));
+    QCOMPARE(client.cachedAccounts(), savedAccounts);
+    QCOMPARE(QSettings().value(QStringLiteral("lastServer")).toString(), rememberedServer);
+    QCOMPARE(QSettings().value(QStringLiteral("servers")).toStringList(), rememberedServers);
+
+    server.userId = "wrong-account";
+    const int created = server.createRequests;
+    const int uploaded = server.uploadRequests;
+    QVERIFY(client.createProjectFromExternalTex(second.server(), QStringLiteral("another-user"),
+                                                 QStringLiteral("Wrong account"), QUrl::fromLocalFile(texPath)));
+    QTRY_COMPARE(importFinished.size(), 3);
+    QVERIFY(!importFinished.last().at(0).toBool());
+    QCOMPARE(server.createRequests, created);
+    QCOMPARE(server.uploadRequests, uploaded);
+    QCOMPARE(client.userId(), QStringLiteral("user-one"));
+    QCOMPARE(client.cachedAccounts(), savedAccounts);
+    QTRY_VERIFY(client.findChildren<OverleafClient *>().isEmpty());
+    QCOMPARE(importFinished.size(), 3);
+}
+
+void ProjectListTests::uploadsLocalProjectWithoutDeletingCloudFiles()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QByteArray oldHome = qgetenv("HOME");
+    const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+    const QByteArray oldCache = qgetenv("XDG_CACHE_HOME");
+    const QByteArray oldData = qgetenv("XDG_DATA_HOME");
+    struct RestoreEnvironment {
+        QByteArray home;
+        QByteArray config;
+        QByteArray cache;
+        QByteArray data;
+        QString organization;
+        QString application;
+        QSslConfiguration ssl;
+        ~RestoreEnvironment() {
+            qputenv("HOME", home);
+            qputenv("XDG_CONFIG_HOME", config);
+            qputenv("XDG_CACHE_HOME", cache);
+            qputenv("XDG_DATA_HOME", data);
+            QCoreApplication::setOrganizationName(organization);
+            QCoreApplication::setApplicationName(application);
+            QSslConfiguration::setDefaultConfiguration(ssl);
+        }
+    } restore{oldHome, oldConfig, oldCache, oldData, QCoreApplication::organizationName(),
+              QCoreApplication::applicationName(), QSslConfiguration::defaultConfiguration()};
+    QCoreApplication::setOrganizationName(QStringLiteral("AbedulTest"));
+    QCoreApplication::setApplicationName(QStringLiteral("LocalUploadTest"));
+    qputenv("HOME", directory.path().toUtf8());
+    qputenv("XDG_CONFIG_HOME", QDir(directory.path()).filePath(QStringLiteral("config")).toUtf8());
+    qputenv("XDG_CACHE_HOME", QDir(directory.path()).filePath(QStringLiteral("cache")).toUtf8());
+    qputenv("XDG_DATA_HOME", QDir(directory.path()).filePath(QStringLiteral("data")).toUtf8());
+
+    const QString keyPath = QDir(directory.path()).filePath(QStringLiteral("key.pem"));
+    const QString certPath = QDir(directory.path()).filePath(QStringLiteral("cert.pem"));
+    QProcess openssl;
+    openssl.start(QStringLiteral("openssl"),
+                  {QStringLiteral("req"), QStringLiteral("-x509"), QStringLiteral("-newkey"),
+                   QStringLiteral("rsa:2048"), QStringLiteral("-nodes"), QStringLiteral("-keyout"),
+                   keyPath, QStringLiteral("-out"), certPath, QStringLiteral("-days"),
+                   QStringLiteral("1"), QStringLiteral("-subj"), QStringLiteral("/CN=localhost")});
+    QVERIFY(openssl.waitForFinished());
+    QCOMPARE(openssl.exitCode(), 0);
+    QFile certFile(certPath);
+    QFile keyFile(keyPath);
+    QVERIFY(certFile.open(QIODevice::ReadOnly));
+    QVERIFY(keyFile.open(QIODevice::ReadOnly));
+    ArchiveServer server;
+    server.certificate = QSslCertificate(&certFile);
+    server.key = QSslKey(&keyFile, QSsl::Rsa);
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    QSslConfiguration trusted = restore.ssl;
+    trusted.setCaCertificates(QList<QSslCertificate>() << server.certificate);
+    QSslConfiguration::setDefaultConfiguration(trusted);
+
+    OverleafClient client;
+    QVERIFY(client.setServer(QStringLiteral("https://localhost:%1").arg(server.serverPort())));
+    client.finishBrowserLogin({QVariantMap{{QStringLiteral("name"), QStringLiteral("session")},
+                                           {QStringLiteral("value"), QStringLiteral("test")}}});
+    QTRY_VERIFY(!client.busy());
+    QVERIFY2(client.authenticated(), qPrintable(client.error()));
+
+    const QString localRoot = QDir(directory.path()).filePath(QStringLiteral("local/chapters"));
+    QVERIFY(QDir().mkpath(localRoot));
+    const QString mainPath = QDir(directory.path()).filePath(QStringLiteral("local/main.tex"));
+    QFile mainFile(mainPath);
+    QVERIFY(mainFile.open(QIODevice::WriteOnly));
+    QCOMPARE(mainFile.write("local main", 10), qint64(10));
+    mainFile.close();
+    const QString chapterPath = QDir(localRoot).filePath(QStringLiteral("part.tex"));
+    QFile chapterFile(chapterPath);
+    QVERIFY(chapterFile.open(QIODevice::WriteOnly));
+    QCOMPARE(chapterFile.write("local chapter", 13), qint64(13));
+    chapterFile.close();
+    const QVariantList entries{
+        QVariantMap{{QStringLiteral("path"), QStringLiteral("chapters")},
+                    {QStringLiteral("type"), QStringLiteral("folder")}},
+        QVariantMap{{QStringLiteral("path"), QStringLiteral("main.tex")},
+                    {QStringLiteral("type"), QStringLiteral("file")},
+                    {QStringLiteral("localPath"), mainPath}},
+        QVariantMap{{QStringLiteral("path"), QStringLiteral("chapters/part.tex")},
+                    {QStringLiteral("type"), QStringLiteral("file")},
+                    {QStringLiteral("localPath"), chapterPath}}
+    };
+
+    QVERIFY(client.uploadLocalProject(QStringLiteral("one"), entries));
+    QTRY_VERIFY(!client.localUploadBusy());
+    QVERIFY2(client.localUploadError().isEmpty(), qPrintable(client.localUploadError()));
+    QCOMPARE(server.folderRequests, 1);
+    QVERIFY(server.folderRequest.startsWith("POST /project/one/folder HTTP/"));
+    QVERIFY(server.folderRequest.toLower().contains("x-csrf-token: test"));
+    const QJsonObject folderBody = QJsonDocument::fromJson(
+                server.folderRequest.mid(server.folderRequest.indexOf("\r\n\r\n") + 4)).object();
+    QCOMPARE(folderBody.value(QStringLiteral("parent_folder_id")).toString(), QStringLiteral("root"));
+    QCOMPARE(folderBody.value(QStringLiteral("name")).toString(), QStringLiteral("chapters"));
+    QCOMPARE(server.uploadRequests, 2);
+    QVERIFY(server.uploadRequest.startsWith("POST /project/one/upload?folder_id="));
+    QVERIFY(server.uploadRequest.toLower().contains("name=\"qqfile\""));
+    QVERIFY(server.uploadRequest.contains("local chapter"));
+    QCOMPARE(server.actionRequests, 0);
+
+    server.uploadStatus = 503;
+    const QVariantList failingEntries{
+        QVariantMap{{QStringLiteral("path"), QStringLiteral("main.tex")},
+                    {QStringLiteral("type"), QStringLiteral("file")},
+                    {QStringLiteral("localPath"), mainPath}}
+    };
+    QVERIFY(client.uploadLocalProject(QStringLiteral("one"), failingEntries));
+    QTRY_VERIFY(!client.localUploadBusy());
+    QVERIFY(client.localUploadError().contains(QStringLiteral("Some changes may already be on the server")));
+    QVERIFY(client.localUploadError().contains(QStringLiteral("Refresh the project before retrying")));
+    QCOMPARE(server.uploadRequests, 3);
+    QCOMPARE(server.actionRequests, 0);
+    server.close();
 }
 
 void ProjectListTests::parsesLists()
@@ -823,6 +1384,32 @@ void ProjectListTests::preservesHandshakeCookies()
                                                       QUrl(QStringLiteral("wss://other.example/socket.io/1/websocket/sid")),
                                                       &stored);
     QVERIFY(otherOrigin.isEmpty());
+}
+
+void ProjectListTests::remembersLocalSection()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QSettings::Format originalFormat = QSettings::defaultFormat();
+    const QString oldOrganization = QCoreApplication::organizationName();
+    const QString oldApplication = QCoreApplication::applicationName();
+    QCoreApplication::setOrganizationName(QStringLiteral("AbedulTest"));
+    QCoreApplication::setApplicationName(QStringLiteral("LastSection"));
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, directory.path());
+    {
+        OverleafClient first;
+        QVERIFY(!first.lastSectionLocal());
+        first.setLastSectionLocal(true);
+        OverleafClient restored;
+        QVERIFY(restored.lastSectionLocal());
+        restored.setLastSectionLocal(false);
+        OverleafClient switched;
+        QVERIFY(!switched.lastSectionLocal());
+    }
+    QSettings::setDefaultFormat(originalFormat);
+    QCoreApplication::setOrganizationName(oldOrganization);
+    QCoreApplication::setApplicationName(oldApplication);
 }
 
 void ProjectListTests::remembersServerHistory()

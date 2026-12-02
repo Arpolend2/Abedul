@@ -26,12 +26,24 @@
 #include <QHttpMultiPart>
 #include <QFile>
 #include <QSet>
+#include <QSharedPointer>
 #include <QCryptographicHash>
 #include <QSaveFile>
 #include <QTextDocumentFragment>
 #include <QDebug>
+#include <algorithm>
 
 namespace {
+enum ExternalTexImportStage {
+    ExternalTexImportIdle,
+    ExternalTexImportAuthenticating,
+    ExternalTexImportCreating,
+    ExternalTexImportListing,
+    ExternalTexImportLoadingFiles,
+    ExternalTexImportUploading,
+    ExternalTexImportAwaitingOverwrite
+};
+
 bool validEntityName(const QString &name)
 {
     return !name.isEmpty() && name.size() <= 150 && name != QStringLiteral(".")
@@ -40,12 +52,44 @@ bool validEntityName(const QString &name)
             && !name.contains(QChar::Null) && !name.contains(QLatin1Char('\r'))
             && !name.contains(QLatin1Char('\n'));
 }
+
+QString decodeUploadedText(const QByteArray &bytes)
+{
+    QString text = QString::fromUtf8(bytes);
+    if (bytes.startsWith("\xef\xbb\xbf"))
+        text.prepend(QChar(0xfeff));
+    return text;
+}
+
+void collectUploadEntities(const QJsonObject &folder, const QString &prefix,
+                           QMap<QString, QString> *folderIds,
+                           QMap<QString, QString> *entityTypes)
+{
+    const QString folderId = folder.value(QStringLiteral("_id")).toString();
+    folderIds->insert(prefix.isEmpty() ? QStringLiteral("/") : prefix, folderId);
+    for (const QString &kind : {QStringLiteral("docs"), QStringLiteral("fileRefs"),
+                                QStringLiteral("folders")}) {
+        const QString type = kind == QStringLiteral("docs") ? QStringLiteral("doc")
+                : kind == QStringLiteral("fileRefs") ? QStringLiteral("file")
+                : QStringLiteral("folder");
+        for (const QJsonValue &value : folder.value(kind).toArray()) {
+            const QJsonObject item = value.toObject();
+            const QString path = prefix + QLatin1Char('/') + item.value(QStringLiteral("name")).toString();
+            entityTypes->insert(path, type);
+            if (type == QStringLiteral("folder"))
+                collectUploadEntities(item, path, folderIds, entityTypes);
+        }
+    }
+}
 }
 
 OverleafClient::OverleafClient(QObject *parent) : QObject(parent)
 {
     m_collaboration = new ProjectCollaboration(&m_network, &m_server, &m_cookieHeader, this);
     QSettings settings;
+    m_twoPaneLayout = settings.value(QStringLiteral("twoPaneLayout"), false).toBool();
+    m_hiddenEditorActions = settings.value(QStringLiteral("hiddenEditorActions")).toStringList();
+    m_editorActionPriority = settings.value(QStringLiteral("editorActionPriority")).toStringList();
     m_pdfOnLeft = settings.value(QStringLiteral("pdfOnLeft"), false).toBool();
     m_editorFontScale = qBound(70, settings.value(QStringLiteral("editorFontScale"), 100).toInt(), 160);
     m_sciHubAddress = settings.value(QStringLiteral("sciHubAddress"), QStringLiteral("https://sci-hub.ru")).toString();
@@ -62,6 +106,9 @@ QString OverleafClient::userId() const { return m_userId; }
 QObject *OverleafClient::collaboration() const { return m_collaboration; }
 bool OverleafClient::projectCreationBusy() const { return !m_createProjectReply.isNull(); }
 QString OverleafClient::projectCreationError() const { return m_projectCreationError; }
+bool OverleafClient::externalTexProjectImportBusy() const { return !m_externalTexImportClient.isNull(); }
+QString OverleafClient::externalTexProjectImportError() const { return m_externalTexImportError; }
+QString OverleafClient::externalTexProjectImportId() const { return m_externalTexImportProjectId; }
 QString OverleafClient::projectActionError() const { return m_projectActionError; }
 bool OverleafClient::commentsAvailable() const { return m_commentsAvailable; }
 bool OverleafClient::projectsCached() const { return m_projectsCached; }
@@ -95,6 +142,25 @@ QVariantList OverleafClient::cachedAccounts() const
 bool OverleafClient::autoRestoreServer() const
 {
     return QSettings().value(QStringLiteral("autoRestoreServer"), true).toBool();
+}
+
+bool OverleafClient::lastSectionLocal() const
+{
+    return QSettings().value(QStringLiteral("lastSectionLocal"), false).toBool();
+}
+
+void OverleafClient::setLastSectionLocal(bool local)
+{
+    if (lastSectionLocal() == local)
+        return;
+    QSettings settings;
+    settings.setValue(QStringLiteral("lastSectionLocal"), local);
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        qWarning("Could not save the last project section");
+        return;
+    }
+    emit lastSectionLocalChanged();
 }
 
 bool OverleafClient::serverRemovalPending() const { return m_serverRemovalPending; }
@@ -521,7 +587,8 @@ bool OverleafClient::openOfflineAccount(const QString &address, const QString &u
     m_projectsCached = true;
     m_offline = true;
     m_authenticated = true;
-    rememberCachedAccount();
+    if (!m_isolatedAccountWorker)
+        rememberCachedAccount();
     emit offlineChanged();
     emit projectsChanged();
     emit projectsCachedChanged();
@@ -560,6 +627,8 @@ bool OverleafClient::archiveBusy() const { return m_archiveBusy; }
 QString OverleafClient::archiveError() const { return m_archiveError; }
 QString OverleafClient::archivePath() const { return m_archivePath; }
 QString OverleafClient::archiveProject() const { return m_archiveProject; }
+bool OverleafClient::localUploadBusy() const { return m_localUploadBusy; }
+QString OverleafClient::localUploadError() const { return m_localUploadError; }
 QString OverleafClient::pdfPath() const { return m_pdfPath; }
 QString OverleafClient::pdfError() const { return m_pdfError; }
 bool OverleafClient::pdfBusy() const { return m_pdfBusy; }
@@ -570,6 +639,9 @@ QString OverleafClient::sourceText() const { return m_sourceText; }
 QString OverleafClient::sourcePath() const { return m_sourcePath; }
 QString OverleafClient::sourceError() const { return m_sourceError; }
 bool OverleafClient::sourceBusy() const { return m_sourceBusy; }
+bool OverleafClient::twoPaneLayout() const { return m_twoPaneLayout; }
+QStringList OverleafClient::hiddenEditorActions() const { return m_hiddenEditorActions; }
+QStringList OverleafClient::editorActionPriority() const { return m_editorActionPriority; }
 bool OverleafClient::pdfOnLeft() const { return m_pdfOnLeft; }
 int OverleafClient::editorFontScale() const { return m_editorFontScale; }
 QString OverleafClient::sciHubAddress() const { return m_sciHubAddress; }
@@ -666,6 +738,140 @@ QUrl OverleafClient::cachedPdfForExternalOpen()
 
 void OverleafClient::downloadProjectArchive(const QString &projectId)
 {
+    startProjectArchive(projectId, false, false);
+}
+
+void OverleafClient::downloadProjectForLocal(const QString &projectId, bool overwrite)
+{
+    startProjectArchive(projectId, true, overwrite);
+}
+
+bool OverleafClient::uploadLocalProject(const QString &projectId, const QVariantList &entries)
+{
+    if (m_localUploadBusy || m_busy || m_sourceBusy || m_filesBusy || m_archiveBusy
+            || m_pdfBusy || m_createProjectReply) {
+        m_localUploadError = tr("Wait for the current operation before uploading a local project.");
+        emit localUploadStatusChanged();
+        return false;
+    }
+    if (m_offline || !m_authenticated || projectId.isEmpty()) {
+        m_localUploadError = tr("This operation is not available in the current session.");
+        emit localUploadStatusChanged();
+        return false;
+    }
+    bool projectAvailable = false;
+    for (const QVariant &entry : m_projects) {
+        const QVariantMap project = entry.toMap();
+        if (project.value(QStringLiteral("id")).toString() == projectId
+                && !project.value(QStringLiteral("trashed")).toBool()) {
+            projectAvailable = true;
+            break;
+        }
+    }
+    if (!projectAvailable) {
+        m_localUploadError = tr("This project is not available in the current session.");
+        emit localUploadStatusChanged();
+        return false;
+    }
+
+    QVariantList sortedEntries = entries;
+    QSet<QString> paths;
+    int totalFiles = 0;
+    qint64 totalBytes = 0;
+    for (const QVariant &value : sortedEntries) {
+        const QVariantMap entry = value.toMap();
+        const QString path = entry.value(QStringLiteral("path")).toString();
+        const QString type = entry.value(QStringLiteral("type")).toString();
+        const QStringList segments = path.split(QLatin1Char('/'));
+        if (path.isEmpty() || path.startsWith(QLatin1Char('/')) || path.contains(QLatin1Char('\\'))
+                || path.contains(QChar::Null) || segments.contains(QString())
+                || segments.contains(QStringLiteral(".")) || segments.contains(QStringLiteral(".."))
+                || path == QStringLiteral(".abedul-source.json")
+                || (type != QStringLiteral("file") && type != QStringLiteral("folder"))
+                || paths.contains(path)) {
+            m_localUploadError = tr("The local project snapshot is invalid.");
+            emit localUploadStatusChanged();
+            return false;
+        }
+        for (const QString &segment : segments) {
+            if (!validEntityName(segment) || segment.contains(QLatin1Char(':'))) {
+                m_localUploadError = tr("The local project snapshot contains an unsupported file name.");
+                emit localUploadStatusChanged();
+                return false;
+            }
+        }
+        paths.insert(path);
+        if (type == QStringLiteral("file")) {
+            const QFileInfo file(entry.value(QStringLiteral("localPath")).toString());
+            if (!file.isFile() || file.isSymLink() || file.size() < 0 || file.size() > 64LL * 1024 * 1024) {
+                m_localUploadError = tr("A file in the local project snapshot is unavailable or too large.");
+                emit localUploadStatusChanged();
+                return false;
+            }
+            totalBytes += file.size();
+            if (totalBytes > 256LL * 1024 * 1024) {
+                m_localUploadError = tr("The local project snapshot is too large to upload.");
+                emit localUploadStatusChanged();
+                return false;
+            }
+            ++totalFiles;
+        }
+    }
+    if (sortedEntries.size() > 10000) {
+        m_localUploadError = tr("The local project snapshot contains too many files.");
+        emit localUploadStatusChanged();
+        return false;
+    }
+    std::sort(sortedEntries.begin(), sortedEntries.end(), [](const QVariant &left, const QVariant &right) {
+        const QVariantMap leftEntry = left.toMap();
+        const QVariantMap rightEntry = right.toMap();
+        const QString leftPath = leftEntry.value(QStringLiteral("path")).toString();
+        const QString rightPath = rightEntry.value(QStringLiteral("path")).toString();
+        const QString leftType = leftEntry.value(QStringLiteral("type")).toString();
+        const QString rightType = rightEntry.value(QStringLiteral("type")).toString();
+        if (leftType != rightType)
+            return leftType == QStringLiteral("folder");
+        const int leftDepth = leftPath.count(QLatin1Char('/'));
+        const int rightDepth = rightPath.count(QLatin1Char('/'));
+        if (leftDepth != rightDepth)
+            return leftDepth < rightDepth;
+        return leftPath < rightPath;
+    });
+
+    ++m_localUploadGeneration;
+    m_localUploadError.clear();
+    m_localUploadProject = projectId;
+    m_localUploadServer = m_server.toString();
+    m_localUploadUser = m_userId;
+    m_localUploadEntries = sortedEntries;
+    m_localUploadIndex = 0;
+    m_localUploadTotalFiles = totalFiles;
+    m_localUploadUploadedFiles = 0;
+    m_localUploadCreatedFolders = 0;
+    m_localUploadFolderIds.clear();
+    m_localUploadEntityTypes.clear();
+    m_filesError.clear();
+    emit filesErrorChanged();
+    m_localUploadBusy = true;
+    setBusy(true);
+    emit localUploadStatusChanged();
+    startProjectSource(projectId, QStringLiteral("/"), false, QString(), false, QString(), false,
+                       QStringLiteral("local-upload"), QStringLiteral("folder"));
+    if (!m_sourceBusy && m_localUploadBusy) {
+        finishLocalUpload(m_filesError.isEmpty()
+                          ? tr("Could not start the local project upload.") : m_filesError);
+        return false;
+    }
+    return true;
+}
+
+void OverleafClient::startProjectArchive(const QString &projectId, bool local, bool overwrite)
+{
+    if (m_localUploadBusy) {
+        m_archiveError = tr("Wait for the local project upload to finish.");
+        emit archiveStatusChanged();
+        return;
+    }
     if (m_offline) {
         m_archiveError = tr("This operation is not available offline.");
         emit archiveStatusChanged();
@@ -694,9 +900,11 @@ void OverleafClient::downloadProjectArchive(const QString &projectId)
     name = name.trimmed().left(100);
     if (name.isEmpty() || name == QStringLiteral(".") || name == QStringLiteral(".."))
         name = QStringLiteral("project");
-    const QString downloads = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    const QString downloads = QStandardPaths::writableLocation(
+                local ? QStandardPaths::CacheLocation : QStandardPaths::DownloadLocation);
     if (downloads.isEmpty() || !QDir().mkpath(downloads)) {
-        m_archiveError = tr("Could not access the Downloads folder.");
+        m_archiveError = local ? tr("Could not access the temporary folder.")
+                               : tr("Could not access the Downloads folder.");
         emit archiveStatusChanged();
         return;
     }
@@ -708,28 +916,37 @@ void OverleafClient::downloadProjectArchive(const QString &projectId)
         return;
     }
     m_archiveBusy = true;
+    m_localArchive = local;
     emit archiveBusyChanged();
     emit archiveStatusChanged();
     const QString id = QString::fromLatin1(QUrl::toPercentEncoding(projectId));
     const QUrl archiveServer = m_server;
+    const QString archiveUser = m_userId;
     QNetworkReply *reply = m_network.get(request(QStringLiteral("/project/") + id + QStringLiteral("/download/zip")));
     m_archiveReply = reply;
     QTimer::singleShot(120000, reply, [reply]() { if (reply->isRunning()) reply->abort(); });
     connect(reply, &QNetworkReply::readyRead, this, [this, reply]() {
         const QByteArray data = reply->readAll();
+        if (m_localArchive && m_archiveFile
+                && m_archiveFile->size() + data.size() > 256LL * 1024 * 1024) {
+            m_archiveError = tr("The project archive is too large.");
+            reply->abort();
+            return;
+        }
         if (m_archiveFile && m_archiveFile->write(data) != data.size()) {
             m_archiveError = tr("Could not write the ZIP archive: %1").arg(m_archiveFile->errorString());
             reply->abort();
         }
     });
-    connect(reply, &QNetworkReply::finished, this, [this, reply, archiveServer]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, archiveServer, archiveUser,
+                                                   projectId, name, local, overwrite]() {
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const bool ok = reply->error() == QNetworkReply::NoError && status >= 200 && status < 300;
         const QString detail = reply->errorString();
         const QByteArray remaining = reply->readAll();
         m_archiveReply.clear();
         reply->deleteLater();
-        if (m_server != archiveServer) {
+        if (m_server != archiveServer || m_userId != archiveUser) {
             m_archiveFile.reset();
             m_archiveBusy = false;
             emit archiveBusyChanged();
@@ -737,6 +954,9 @@ void OverleafClient::downloadProjectArchive(const QString &projectId)
         }
         if (!ok && m_archiveError.isEmpty())
             m_archiveError = tr("Could not download the ZIP archive (HTTP %1): %2").arg(status).arg(detail);
+        if (m_archiveError.isEmpty() && local && m_archiveFile
+                && m_archiveFile->size() + remaining.size() > 256LL * 1024 * 1024)
+            m_archiveError = tr("The project archive is too large.");
         if (m_archiveError.isEmpty() && m_archiveFile
                 && (m_archiveFile->write(remaining) != remaining.size() || !m_archiveFile->flush()))
             m_archiveError = tr("Could not write the ZIP archive: %1").arg(m_archiveFile->errorString());
@@ -747,8 +967,13 @@ void OverleafClient::downloadProjectArchive(const QString &projectId)
                 m_archiveError = tr("The server did not return a ZIP archive.");
         }
         if (m_archiveError.isEmpty() && m_archiveFile) {
-            m_archivePath = m_archiveFile->fileName();
-            m_archiveFile->setAutoRemove(false);
+            if (local) {
+                emit localArchiveDownloaded(archiveServer.toString(), archiveUser, projectId,
+                                            name, m_archiveFile->fileName(), overwrite);
+            } else {
+                m_archivePath = m_archiveFile->fileName();
+                m_archiveFile->setAutoRemove(false);
+            }
         }
         m_archiveFile.reset();
         m_archiveBusy = false;
@@ -768,6 +993,44 @@ void OverleafClient::setEditorFontScale(int percent)
     QSettings settings;
     settings.setValue(QStringLiteral("editorFontScale"), percent);
     emit editorFontScaleChanged();
+}
+
+void OverleafClient::setHiddenEditorActions(const QStringList &actions)
+{
+    if (m_hiddenEditorActions == actions)
+        return;
+    m_hiddenEditorActions = actions;
+    QSettings settings;
+    settings.setValue(QStringLiteral("hiddenEditorActions"), actions);
+    emit hiddenEditorActionsChanged();
+}
+
+void OverleafClient::setEditorActionPriority(const QStringList &actions)
+{
+    if (m_editorActionPriority == actions)
+        return;
+    m_editorActionPriority = actions;
+    QSettings settings;
+    settings.setValue(QStringLiteral("editorActionPriority"), actions);
+    emit editorActionPriorityChanged();
+}
+
+void OverleafClient::setTwoPaneLayout(bool enabled)
+{
+    QSettings settings;
+    settings.setValue(QStringLiteral("twoPaneLayout"), enabled);
+    if (m_twoPaneLayout == enabled)
+        return;
+    m_twoPaneLayout = enabled;
+    emit twoPaneLayoutChanged();
+}
+
+void OverleafClient::applyDefaultTwoPaneLayout(bool tablet)
+{
+    if (QSettings().contains(QStringLiteral("twoPaneLayout")) || m_twoPaneLayout == tablet)
+        return;
+    m_twoPaneLayout = tablet;
+    emit twoPaneLayoutChanged();
 }
 
 void OverleafClient::setPdfOnLeft(bool enabled)
@@ -820,7 +1083,12 @@ void OverleafClient::sourceFailed(const QString &message)
 {
     const bool uncertain = m_saveSubmitted;
     const bool external = m_openingExternal || !m_fileAction.isEmpty();
+    const bool localUpload = m_fileAction == QStringLiteral("local-upload");
     closeProjectSource();
+    if (localUpload) {
+        finishLocalUpload(message);
+        return;
+    }
     if (external) {
         m_filesError = message;
         emit filesErrorChanged();
@@ -926,6 +1194,16 @@ void OverleafClient::startProjectSource(const QString &projectId, const QString 
 {
     if (m_sourceBusy)
         return;
+    if (m_localUploadBusy && fileAction != QStringLiteral("local-upload")) {
+        if (openingExternal || !fileAction.isEmpty()) {
+            m_filesError = tr("Wait for the local project upload to finish.");
+            emit filesErrorChanged();
+        } else {
+            m_sourceError = tr("Wait for the local project upload to finish.");
+            emit sourceErrorChanged();
+        }
+        return;
+    }
     bool found = false;
     for (const QVariant &entry : m_projects) {
         const QVariantMap project = entry.toMap();
@@ -1172,6 +1450,17 @@ void OverleafClient::startProjectSource(const QString &projectId, const QString 
                             ? findProjectMainDoc(project, &m_savePath, &docId, &error)
                             : findProjectDoc(project, path, &docId, &error);
                     if (!foundDoc) {
+                        if (!m_openingMainSource
+                                && QRegularExpression(QStringLiteral("\\.(bib|py)$"),
+                                    QRegularExpression::CaseInsensitiveOption).match(path).hasMatch()
+                                && findProjectFile(project, path, &docId, &error)) {
+                            m_sourceSocket.clear();
+                            disconnect(socket, nullptr, this, nullptr);
+                            socket->abort();
+                            socket->deleteLater();
+                            openUploadedText(project, projectId, docId, path, generation);
+                            return;
+                        }
                         sourceFailed(error.isEmpty() ? tr("Unsupported real-time project protocol.") : error);
                         return;
                     }
@@ -1249,6 +1538,111 @@ void OverleafClient::startProjectSource(const QString &projectId, const QString 
     });
 }
 
+void OverleafClient::openUploadedText(const QJsonObject &project, const QString &projectId,
+                                      const QString &fileId, const QString &path, quint64 generation)
+{
+    const int limit = 8 * 1024 * 1024;
+    const QString projectPart = QString::fromLatin1(QUrl::toPercentEncoding(projectId));
+    const QString filePart = QString::fromLatin1(QUrl::toPercentEncoding(fileId));
+    QNetworkReply *reply = m_network.get(request(QStringLiteral("/project/") + projectPart
+                                                + QStringLiteral("/file/") + filePart));
+    m_sourceReply = reply;
+    const auto body = QSharedPointer<QByteArray>::create();
+    connect(reply, &QNetworkReply::readyRead, this, [this, reply, body, generation, limit]() {
+        if (generation != m_sourceGeneration)
+            return;
+        *body += reply->read(limit + 1 - body->size());
+        if (body->size() > limit || reply->bytesAvailable() > 0)
+            sourceFailed(tr("The file is too large or contains unsupported text."));
+    });
+    connect(reply, &QNetworkReply::finished, this,
+            [this, reply, body, generation, project, projectId, projectPart, path, limit]() {
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const bool ok = reply->error() == QNetworkReply::NoError && status >= 200 && status < 300;
+        reply->deleteLater();
+        if (generation != m_sourceGeneration)
+            return;
+        m_sourceReply.clear();
+        *body += reply->read(limit + 1 - body->size());
+        if (!ok) {
+            sourceFailed(tr("Could not read the uploaded text file (HTTP %1): %2")
+                         .arg(status).arg(reply->errorString()));
+            return;
+        }
+        QString text = decodeUploadedText(*body);
+        if (body->size() > limit || body->contains('\0') || text.toUtf8() != *body
+                || text.contains(QChar(0x2028)) || text.contains(QChar(0x2029))) {
+            sourceFailed(tr("The file is too large or contains unsupported text."));
+            return;
+        }
+        text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+        text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+        if (!m_savingSource) {
+            m_sourcePath = path;
+            m_sourceText = text;
+            if (writeCache(projectResourcePath(projectId, QStringLiteral("source"), path), text.toUtf8()))
+                writeCache(projectResourcePath(projectId, QStringLiteral("last")), path.toUtf8());
+            m_sourceBusy = false;
+            emit sourceBusyChanged();
+            emit sourceTextChanged();
+            return;
+        }
+        if (text == m_saveText) {
+            completeSourceSave();
+            return;
+        }
+        if (!m_saveBaseKnown || text != m_saveBase) {
+            sourceFailed(tr("The server document differs from the original local draft. "
+                            "The local draft was kept; resolve the conflict before saving."));
+            return;
+        }
+        const QByteArray bytes = m_saveText.toUtf8();
+        if (bytes.size() > limit || bytes.contains('\0') || decodeUploadedText(bytes) != m_saveText
+                || m_saveText.contains(QChar(0x2028)) || m_saveText.contains(QChar(0x2029))) {
+            sourceFailed(tr("The file is too large or contains unsupported text."));
+            return;
+        }
+        const int slash = path.lastIndexOf(QLatin1Char('/'));
+        const QString parent = slash <= 0 ? QStringLiteral("/") : path.left(slash);
+        const QString name = path.mid(slash + 1);
+        QString folderId, error;
+        if (m_csrf.isEmpty() || !validEntityName(name) || !findProjectFolder(project, parent, &folderId, &error)) {
+            sourceFailed(error.isEmpty() ? tr("Could not prepare the uploaded text file for saving.") : error);
+            return;
+        }
+        QHttpMultiPart *multi = new QHttpMultiPart(QHttpMultiPart::FormDataType);
+        QHttpPart part;
+        part.setRawHeader("Content-Disposition",
+                          QByteArray("form-data; name=\"qqfile\"; filename=\"") + name.toUtf8() + '"');
+        part.setBody(bytes);
+        multi->append(part);
+        QHttpPart filename;
+        filename.setHeader(QNetworkRequest::ContentDispositionHeader, QStringLiteral("form-data; name=\"name\""));
+        filename.setBody(name.toUtf8());
+        multi->append(filename);
+        QNetworkReply *upload = m_network.post(request(QStringLiteral("/project/") + projectPart
+            + QStringLiteral("/upload?folder_id=") + QString::fromLatin1(QUrl::toPercentEncoding(folderId))), multi);
+        multi->setParent(upload);
+        m_sourceReply = upload;
+        connect(upload, &QNetworkReply::finished, this, [this, upload, generation, projectId]() {
+            const int status = upload->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            const bool ok = upload->error() == QNetworkReply::NoError && status >= 200 && status < 300;
+            const QByteArray response = upload->readAll();
+            upload->deleteLater();
+            if (generation != m_sourceGeneration)
+                return;
+            m_sourceReply.clear();
+            if (!ok || !QJsonDocument::fromJson(response).object().value(QStringLiteral("success")).toBool()) {
+                sourceFailed(tr("Could not save the uploaded text file (HTTP %1). "
+                                "Refresh to check the server state; your draft was kept.").arg(status));
+                return;
+            }
+            completeSourceSave();
+            loadProjectFiles(projectId);
+        });
+    });
+}
+
 void OverleafClient::downloadExternalFile(const QString &projectId, const QString &fileId,
                                           const QString &path, quint64 generation)
 {
@@ -1305,6 +1699,21 @@ void OverleafClient::downloadExternalFile(const QString &projectId, const QStrin
     });
 }
 
+void OverleafClient::createProjectEntity(const QString &projectId, const QString &folder,
+                                         const QString &type, const QString &name)
+{
+    if (m_sourceBusy || m_filesBusy || projectId != m_filesProject || !validEntityName(name)
+            || (type != QStringLiteral("doc") && type != QStringLiteral("folder"))) {
+        m_filesError = tr("Invalid file name or project.");
+        emit filesErrorChanged();
+        return;
+    }
+    startProjectSource(projectId, folder, false, QString(), false, QString(), false,
+                       type == QStringLiteral("doc") ? QStringLiteral("create-doc")
+                                                     : QStringLiteral("create-folder"),
+                       QStringLiteral("folder"), name);
+}
+
 void OverleafClient::renameProjectEntity(const QString &projectId, const QString &path,
                                          const QString &type, const QString &name)
 {
@@ -1325,6 +1734,11 @@ void OverleafClient::loadProjectFileTree(const QString &projectId)
 {
     if (m_offline)
         return;
+    if (m_localUploadBusy) {
+        m_filesError = tr("Wait for the local project upload to finish.");
+        emit filesErrorChanged();
+        return;
+    }
     if (m_sourceBusy || m_filesBusy || projectId != m_filesProject)
         return;
     startProjectSource(projectId, QStringLiteral("/"), false, QString(), false, QString(), false,
@@ -1350,17 +1764,23 @@ void OverleafClient::deleteProjectEntity(const QString &projectId, const QString
 void OverleafClient::uploadProjectFile(const QString &projectId, const QString &folder,
                                        const QUrl &localUrl)
 {
+    uploadProjectFileAs(projectId, folder, localUrl, QFileInfo(localUrl.toLocalFile()).fileName());
+}
+
+void OverleafClient::uploadProjectFileAs(const QString &projectId, const QString &folder,
+                                         const QUrl &localUrl, const QString &name)
+{
     if (m_sourceBusy || m_filesBusy)
         return;
     const QFileInfo info(localUrl.toLocalFile());
     if (projectId != m_filesProject || !localUrl.isLocalFile() || !info.isFile()
-            || !validEntityName(info.fileName())) {
+            || !validEntityName(name)) {
         m_filesError = tr("Could not read the selected local file.");
         emit filesErrorChanged();
         return;
     }
     startProjectSource(projectId, folder, false, QString(), false, QString(), false,
-                       QStringLiteral("upload"), QStringLiteral("folder"), info.fileName(), localUrl);
+                       QStringLiteral("upload"), QStringLiteral("folder"), name, localUrl);
 }
 
 void OverleafClient::overwriteProjectFile(const QString &projectId, const QString &folder,
@@ -1388,6 +1808,10 @@ void OverleafClient::runFileAction(const QJsonObject &project, const QString &pr
         sourceFailed(tr("The server returned an invalid project file tree."));
         return;
     }
+    if (m_fileAction == QStringLiteral("local-upload")) {
+        processLocalUploadTree(project, projectId, generation);
+        return;
+    }
     if (m_fileAction == QStringLiteral("list")) {
         const QVariantList entries = projectFileTreeEntries(project);
         writeCache(projectResourcePath(projectId, QStringLiteral("tree")),
@@ -1399,7 +1823,9 @@ void OverleafClient::runFileAction(const QJsonObject &project, const QString &pr
         emit projectFilesChanged();
         return;
     }
-    if (m_fileType == QStringLiteral("folder") && m_fileAction != QStringLiteral("upload")) {
+    const bool creating = m_fileAction == QStringLiteral("create-doc")
+            || m_fileAction == QStringLiteral("create-folder");
+    if (m_fileType == QStringLiteral("folder") && m_fileAction != QStringLiteral("upload") && !creating) {
         QSet<QString> displayed, current;
         const QVariantList tree = projectFileTreeEntries(project);
         for (const QVariant &entry : m_projectFiles) {
@@ -1433,8 +1859,8 @@ void OverleafClient::runFileAction(const QJsonObject &project, const QString &pr
         sourceFailed(error);
         return;
     }
-    if (m_fileAction == QStringLiteral("upload") || m_fileAction == QStringLiteral("rename")) {
-        const QString parent = m_fileAction == QStringLiteral("upload") ? path
+    if (m_fileAction == QStringLiteral("upload") || m_fileAction == QStringLiteral("rename") || creating) {
+        const QString parent = m_fileAction == QStringLiteral("upload") || creating ? path
                               : path.left(path.lastIndexOf(QLatin1Char('/')));
         const QString target = (parent.isEmpty() || parent == QStringLiteral("/")
                                 ? QStringLiteral("/") : parent + QLatin1Char('/')) + m_fileName;
@@ -1467,7 +1893,15 @@ void OverleafClient::runFileAction(const QJsonObject &project, const QString &pr
     const QString idPart = QString::fromLatin1(QUrl::toPercentEncoding(id));
     const QString base = QStringLiteral("/project/") + projectPart;
     QNetworkReply *reply = nullptr;
-    if (m_fileAction == QStringLiteral("upload")) {
+    if (creating) {
+        const QString type = m_fileAction == QStringLiteral("create-doc")
+                ? QStringLiteral("doc") : QStringLiteral("folder");
+        QNetworkRequest req = request(base + QLatin1Char('/') + type);
+        req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+        reply = m_network.post(req, QJsonDocument(QJsonObject{
+            {QStringLiteral("parent_folder_id"), id}, {QStringLiteral("name"), m_fileName}
+        }).toJson(QJsonDocument::Compact));
+    } else if (m_fileAction == QStringLiteral("upload")) {
         QFile *file = new QFile(m_fileLocalUrl.toLocalFile());
         if (!file->open(QIODevice::ReadOnly)) {
             delete file;
@@ -1502,7 +1936,7 @@ void OverleafClient::runFileAction(const QJsonObject &project, const QString &pr
     }
     const bool upload = m_fileAction == QStringLiteral("upload");
     m_sourceReply = reply;
-    connect(reply, &QNetworkReply::finished, this, [this, reply, generation, projectId, path, upload]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, generation, projectId, path, upload, creating]() {
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const QByteArray body = reply->readAll();
         const bool ok = reply->error() == QNetworkReply::NoError && status >= 200 && status < 300;
@@ -1518,16 +1952,222 @@ void OverleafClient::runFileAction(const QJsonObject &project, const QString &pr
             sourceFailed(tr("The server rejected the upload. Refresh to check the server state."));
             return;
         }
+        if (creating) {
+            const QJsonObject entity = QJsonDocument::fromJson(body).object();
+            if (entity.value(QStringLiteral("_id")).toString(
+                        entity.value(QStringLiteral("entity_id")).toString()).isEmpty()) {
+                sourceFailed(tr("The server returned an invalid create response. Refresh to check the server state."));
+                return;
+            }
+        }
         const QString action = m_fileAction;
-        const QString type = m_fileType;
+        const QString type = creating ? (action == QStringLiteral("create-doc")
+                ? QStringLiteral("doc") : QStringLiteral("folder")) : m_fileType;
+        const QString createdPath = (path == QStringLiteral("/") ? path : path + QLatin1Char('/')) + m_fileName;
         const QString parent = path.left(path.lastIndexOf(QLatin1Char('/')));
         const QString newPath = action == QStringLiteral("rename")
                 ? (parent.isEmpty() ? QStringLiteral("/") : parent + QLatin1Char('/')) + m_fileName
                 : QString();
         closeProjectSource();
-        emit projectFileOperationFinished(action, path, type, newPath);
+        emit projectFileOperationFinished(creating ? QStringLiteral("create") : action,
+                                         creating ? createdPath : path, type, newPath);
         loadProjectFiles(projectId);
     });
+}
+
+void OverleafClient::processLocalUploadTree(const QJsonObject &project, const QString &projectId,
+                                            quint64 generation)
+{
+    if (!m_localUploadBusy || generation != m_sourceGeneration
+            || projectId != m_localUploadProject
+            || m_server.toString() != m_localUploadServer || m_userId != m_localUploadUser) {
+        sourceFailed(tr("The account changed before the local project upload began."));
+        return;
+    }
+    m_localUploadFolderIds.clear();
+    m_localUploadEntityTypes.clear();
+    collectUploadEntities(project.value(QStringLiteral("rootFolder")).toArray().at(0).toObject(),
+                          QString(), &m_localUploadFolderIds,
+                          &m_localUploadEntityTypes);
+    closeProjectSource();
+    startLocalUploadNext();
+}
+
+void OverleafClient::startLocalUploadNext()
+{
+    if (!m_localUploadBusy)
+        return;
+    if (m_server.toString() != m_localUploadServer || m_userId != m_localUploadUser
+            || !m_authenticated || m_offline) {
+        finishLocalUpload(tr("The account or connection changed during the upload."));
+        return;
+    }
+    if (m_localUploadIndex >= m_localUploadEntries.size()) {
+        finishLocalUpload();
+        return;
+    }
+
+    const QVariantMap entry = m_localUploadEntries.at(m_localUploadIndex).toMap();
+    const QString relativePath = entry.value(QStringLiteral("path")).toString();
+    const QString path = QLatin1Char('/') + relativePath;
+    const QString type = entry.value(QStringLiteral("type")).toString();
+    const int slash = path.lastIndexOf(QLatin1Char('/'));
+    const QString parent = slash <= 0 ? QStringLiteral("/") : path.left(slash);
+    const QString name = path.mid(slash + 1);
+    if (type == QStringLiteral("folder")) {
+        if (m_localUploadEntityTypes.contains(path)) {
+            if (m_localUploadEntityTypes.value(path) != QStringLiteral("folder")) {
+                finishLocalUpload(tr("A cloud file conflicts with local folder “%1”.").arg(relativePath));
+                return;
+            }
+            ++m_localUploadIndex;
+            startLocalUploadNext();
+            return;
+        }
+        const QString parentId = m_localUploadFolderIds.value(parent);
+        if (parentId.isEmpty()) {
+            finishLocalUpload(tr("Could not locate the cloud folder for “%1”.").arg(relativePath));
+            return;
+        }
+        const QString projectPart = QString::fromLatin1(QUrl::toPercentEncoding(m_localUploadProject));
+        QNetworkRequest req = request(QStringLiteral("/project/") + projectPart + QStringLiteral("/folder"));
+        req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+        const QByteArray body = QJsonDocument(QJsonObject{
+            {QStringLiteral("parent_folder_id"), parentId}, {QStringLiteral("name"), name}
+        }).toJson(QJsonDocument::Compact);
+        QNetworkReply *reply = m_network.post(req, body);
+        m_localUploadReply = reply;
+        const quint64 generation = m_localUploadGeneration;
+        QTimer::singleShot(120000, reply, [reply]() { if (reply->isRunning()) reply->abort(); });
+        connect(reply, &QNetworkReply::finished, this, [this, reply, generation, path, name]() {
+            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            const QByteArray body = reply->readAll();
+            const QString detail = reply->errorString();
+            const bool ok = reply->error() == QNetworkReply::NoError && status >= 200 && status < 300;
+            reply->deleteLater();
+            if (generation != m_localUploadGeneration)
+                return;
+            m_localUploadReply.clear();
+            if (!ok) {
+                finishLocalUpload(tr("Could not create cloud folder “%1” (HTTP %2): %3")
+                                  .arg(path).arg(status).arg(detail));
+                return;
+            }
+            const QJsonDocument response = QJsonDocument::fromJson(body);
+            const QJsonObject object = response.object();
+            const QString id = object.value(QStringLiteral("_id")).toString(
+                        object.value(QStringLiteral("entity_id")).toString());
+            if (id.isEmpty()) {
+                finishLocalUpload(tr("The server created a folder but returned no folder identifier."));
+                return;
+            }
+            m_localUploadFolderIds.insert(path, id);
+            m_localUploadEntityTypes.insert(path, QStringLiteral("folder"));
+            ++m_localUploadCreatedFolders;
+            ++m_localUploadIndex;
+            startLocalUploadNext();
+        });
+        return;
+    }
+
+    if (m_localUploadEntityTypes.value(path) == QStringLiteral("folder")) {
+        finishLocalUpload(tr("A cloud folder conflicts with local file “%1”.").arg(relativePath));
+        return;
+    }
+    const QString folderId = m_localUploadFolderIds.value(parent);
+    if (folderId.isEmpty()) {
+        finishLocalUpload(tr("Could not locate the cloud folder for “%1”.").arg(relativePath));
+        return;
+    }
+    const QString localPath = entry.value(QStringLiteral("localPath")).toString();
+    const QFileInfo info(localPath);
+    if (!info.isFile() || info.isSymLink()) {
+        finishLocalUpload(tr("A file in the upload snapshot disappeared or changed."));
+        return;
+    }
+    QFile *file = new QFile(localPath);
+    if (!file->open(QIODevice::ReadOnly)) {
+        delete file;
+        finishLocalUpload(tr("Could not read the upload snapshot: %1").arg(localPath));
+        return;
+    }
+    QHttpMultiPart *multi = new QHttpMultiPart(QHttpMultiPart::FormDataType);
+    file->setParent(multi);
+    QHttpPart part;
+    part.setRawHeader("Content-Disposition",
+                      QByteArray("form-data; name=\"qqfile\"; filename=\"")
+                      + name.toUtf8() + QByteArray("\""));
+    part.setBodyDevice(file);
+    multi->append(part);
+    QHttpPart relativePathPart;
+    relativePathPart.setHeader(QNetworkRequest::ContentDispositionHeader,
+                               QStringLiteral("form-data; name=\"relativePath\""));
+    relativePathPart.setBody(QByteArray("null"));
+    multi->append(relativePathPart);
+    QHttpPart namePart;
+    namePart.setHeader(QNetworkRequest::ContentDispositionHeader, QStringLiteral("form-data; name=\"name\""));
+    namePart.setBody(name.toUtf8());
+    multi->append(namePart);
+    QHttpPart typePart;
+    typePart.setHeader(QNetworkRequest::ContentDispositionHeader, QStringLiteral("form-data; name=\"type\""));
+    typePart.setBody(QByteArray("application/octet-stream"));
+    multi->append(typePart);
+    const QString projectPart = QString::fromLatin1(QUrl::toPercentEncoding(m_localUploadProject));
+    const QString folderPart = QString::fromLatin1(QUrl::toPercentEncoding(folderId));
+    QNetworkRequest req = request(QStringLiteral("/project/") + projectPart
+                                  + QStringLiteral("/upload?folder_id=") + folderPart);
+    QNetworkReply *reply = m_network.post(req, multi);
+    multi->setParent(reply);
+    m_localUploadReply = reply;
+    const quint64 generation = m_localUploadGeneration;
+    QTimer::singleShot(120000, reply, [reply]() { if (reply->isRunning()) reply->abort(); });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, generation]() {
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QByteArray body = reply->readAll();
+        const QString detail = reply->errorString();
+        const bool ok = reply->error() == QNetworkReply::NoError && status >= 200 && status < 300;
+        reply->deleteLater();
+        if (generation != m_localUploadGeneration)
+            return;
+        m_localUploadReply.clear();
+        if (!ok) {
+            finishLocalUpload(tr("Could not upload a local file (HTTP %1): %2").arg(status).arg(detail));
+            return;
+        }
+        const QJsonDocument response = QJsonDocument::fromJson(body);
+        if (!response.isObject()
+                || !response.object().value(QStringLiteral("success")).toBool()) {
+            finishLocalUpload(tr("The server rejected a local file upload."));
+            return;
+        }
+        ++m_localUploadUploadedFiles;
+        ++m_localUploadIndex;
+        startLocalUploadNext();
+    });
+}
+
+void OverleafClient::finishLocalUpload(const QString &error)
+{
+    if (!m_localUploadBusy)
+        return;
+    ++m_localUploadGeneration;
+    if (m_localUploadReply)
+        m_localUploadReply->abort();
+    m_localUploadReply.clear();
+    const QString projectId = m_localUploadProject;
+    if (!error.isEmpty()) {
+        m_localUploadError = tr("Upload stopped after %1 of %2 files; %3 folders were created. "
+                                "Some changes may already be on the server. Refresh the project before retrying. %4")
+                .arg(m_localUploadUploadedFiles).arg(m_localUploadTotalFiles)
+                .arg(m_localUploadCreatedFolders).arg(error);
+    } else {
+        m_localUploadError.clear();
+    }
+    m_localUploadBusy = false;
+    setBusy(false);
+    emit localUploadStatusChanged();
+    if (m_filesProject == projectId && !m_filesBusy)
+        loadProjectFiles(projectId);
 }
 
 void OverleafClient::closeProjectFiles()
@@ -1551,6 +2191,11 @@ void OverleafClient::loadProjectFiles(const QString &projectId)
 {
     if (m_filesBusy)
         return;
+    if (m_localUploadBusy) {
+        m_filesError = tr("Wait for the local project upload to finish.");
+        emit filesErrorChanged();
+        return;
+    }
     bool found = false;
     for (const QVariant &entry : m_projects) {
         const QVariantMap project = entry.toMap();
@@ -2207,7 +2852,8 @@ void OverleafClient::finishBrowserLogin(const QVariantList &cookies)
                     if (cache.open(QIODevice::ReadOnly) && parseProjectList(cache.readAll(), &projects, &cacheError)) {
                         m_projects = projects;
                         m_projectsCached = true;
-                        rememberCachedAccount();
+                        if (!m_isolatedAccountWorker)
+                            rememberCachedAccount();
                         emit projectsChanged();
                         emit projectsCachedChanged();
                         m_authenticated = true;
@@ -2276,14 +2922,249 @@ void OverleafClient::createProject(const QString &name)
                 m_projectCreationError += tr(" The project may have been created; refresh before retrying.");
         } else {
             const QString id = QJsonDocument::fromJson(body).object().value(QStringLiteral("project_id")).toString();
-            if (!QRegularExpression(QStringLiteral("^[a-zA-Z0-9_-]{1,128}$")).match(id).hasMatch())
+            if (!QRegularExpression(QStringLiteral("^[a-zA-Z0-9_-]{1,128}$")).match(id).hasMatch()) {
                 m_projectCreationError = tr("The server returned an invalid response. Refresh before retrying.");
+            } else {
+                emit projectCreated(id);
+            }
         }
         setBusy(false);
         emit projectCreationChanged();
         if (m_projectCreationError.isEmpty())
             refreshProjects();
     });
+}
+
+bool OverleafClient::createProjectFromExternalTex(const QString &address, const QString &userId,
+                                                  const QString &name, const QUrl &fileUrl)
+{
+    if (externalTexProjectImportBusy()) {
+        m_externalTexImportError = tr("Another TeX import is already in progress.");
+        emit externalTexProjectImportChanged();
+        return false;
+    }
+
+    m_externalTexImportError.clear();
+    m_externalTexImportProjectId.clear();
+    m_externalTexImportConflictId.clear();
+    m_externalTexImportConflictType.clear();
+    m_externalTexImportServer = address;
+    m_externalTexImportUserId = userId;
+    m_externalTexImportName = name.trimmed();
+    m_externalTexImportUrl = fileUrl;
+    m_externalTexImportStage = ExternalTexImportAuthenticating;
+
+    QFile source(fileUrl.toLocalFile());
+    const qint64 maxFileSize = 8 * 1024 * 1024;
+    if (!fileUrl.isLocalFile() || !source.open(QIODevice::ReadOnly)
+            || !QFileInfo(source).isFile() || source.size() > maxFileSize
+            || QFileInfo(source).suffix().compare(QStringLiteral("tex"), Qt::CaseInsensitive) != 0
+            || !validEntityName(QFileInfo(source).fileName())) {
+        m_externalTexImportError = tr("Could not read the selected TeX file.");
+        m_externalTexImportStage = ExternalTexImportIdle;
+        emit externalTexProjectImportChanged();
+        return false;
+    }
+    const QByteArray text = source.read(maxFileSize + 1);
+    if (source.error() != QFileDevice::NoError || text.size() > maxFileSize
+            || QString::fromUtf8(text.constData(), text.size()).toUtf8() != text) {
+        m_externalTexImportError = tr("The selected TeX file is too large or is not valid UTF-8.");
+        m_externalTexImportStage = ExternalTexImportIdle;
+        emit externalTexProjectImportChanged();
+        return false;
+    }
+
+    bool accountAvailable = false;
+    for (const QVariant &entry : cachedAccounts()) {
+        const QVariantMap account = entry.toMap();
+        if (account.value(QStringLiteral("server")).toString() == address
+                && account.value(QStringLiteral("userId")).toString() == userId) {
+            accountAvailable = true;
+            break;
+        }
+    }
+    if (!accountAvailable || address.isEmpty() || userId.isEmpty()
+            || !validEntityName(m_externalTexImportName)) {
+        m_externalTexImportError = tr("Select a saved Overleaf account and enter a valid project name.");
+        m_externalTexImportStage = ExternalTexImportIdle;
+        emit externalTexProjectImportChanged();
+        return false;
+    }
+
+    OverleafClient *worker = new OverleafClient(this);
+    worker->m_isolatedAccountWorker = true;
+    m_externalTexImportClient = worker;
+    connect(worker, &OverleafClient::reconnected, this, [this, worker]() {
+        if (m_externalTexImportClient != worker
+                || m_externalTexImportStage != ExternalTexImportAuthenticating)
+            return;
+        m_externalTexImportStage = ExternalTexImportCreating;
+        worker->createProject(m_externalTexImportName);
+    });
+    connect(worker, &OverleafClient::projectCreated, this, [this, worker](const QString &projectId) {
+        if (m_externalTexImportClient != worker
+                || m_externalTexImportStage != ExternalTexImportCreating)
+            return;
+        m_externalTexImportProjectId = projectId;
+        m_externalTexImportStage = ExternalTexImportListing;
+        emit externalTexProjectImportChanged();
+    });
+    connect(worker, &OverleafClient::projectCreationChanged, this, [this, worker]() {
+        if (m_externalTexImportClient == worker
+                && m_externalTexImportStage == ExternalTexImportCreating
+                && !worker->projectCreationBusy() && !worker->projectCreationError().isEmpty()) {
+            finishExternalTexProjectImport(false, worker->projectCreationError());
+        }
+    });
+    connect(worker, &OverleafClient::projectsChanged, this, [this, worker]() {
+        if (m_externalTexImportClient != worker
+                || m_externalTexImportStage != ExternalTexImportListing)
+            return;
+        QTimer::singleShot(0, this, [this, worker]() {
+            if (m_externalTexImportClient != worker
+                    || m_externalTexImportStage != ExternalTexImportListing)
+                return;
+            for (const QVariant &entry : worker->projects()) {
+                const QVariantMap project = entry.toMap();
+                if (project.value(QStringLiteral("id")).toString() == m_externalTexImportProjectId
+                        && !project.value(QStringLiteral("trashed")).toBool()) {
+                    m_externalTexImportStage = ExternalTexImportLoadingFiles;
+                    worker->loadProjectFiles(m_externalTexImportProjectId);
+                    return;
+                }
+            }
+        });
+    });
+    connect(worker, &OverleafClient::filesBusyChanged, this, [this, worker]() {
+        if (m_externalTexImportClient != worker || worker->filesBusy()
+                || m_externalTexImportStage != ExternalTexImportLoadingFiles)
+            return;
+        QTimer::singleShot(0, this, [this, worker]() {
+            if (m_externalTexImportClient != worker || worker->filesBusy()
+                    || m_externalTexImportStage != ExternalTexImportLoadingFiles)
+                return;
+            if (!worker->filesError().isEmpty()) {
+                finishExternalTexProjectImport(false,
+                    tr("The project was created, but its files could not be loaded: %1")
+                    .arg(worker->filesError()));
+                return;
+            }
+            m_externalTexImportStage = ExternalTexImportUploading;
+            worker->uploadProjectFile(m_externalTexImportProjectId, QStringLiteral("/"),
+                                      m_externalTexImportUrl);
+        });
+    });
+    connect(worker, &OverleafClient::filesErrorChanged, this, [this, worker]() {
+        if (m_externalTexImportClient == worker
+                && (m_externalTexImportStage == ExternalTexImportLoadingFiles
+                    || m_externalTexImportStage == ExternalTexImportUploading)
+                && !worker->filesError().isEmpty()) {
+            finishExternalTexProjectImport(false,
+                tr("The project was created, but the TeX file was not uploaded: %1")
+                .arg(worker->filesError()));
+        }
+    });
+    connect(worker, &OverleafClient::projectFileOverwriteRequested, this,
+            [this, worker](const QString &path, const QString &type, const QString &entityId) {
+        if (m_externalTexImportClient != worker
+                || m_externalTexImportStage != ExternalTexImportUploading)
+            return;
+        m_externalTexImportConflictId = entityId;
+        m_externalTexImportConflictType = type;
+        m_externalTexImportStage = ExternalTexImportAwaitingOverwrite;
+        emit externalTexProjectImportConflict(path, type);
+        emit externalTexProjectImportChanged();
+    });
+    connect(worker, &OverleafClient::projectFileOperationFinished, this,
+            [this, worker](const QString &action, const QString &, const QString &, const QString &) {
+        if (m_externalTexImportClient == worker && action == QStringLiteral("upload")
+                && m_externalTexImportStage == ExternalTexImportUploading) {
+            finishExternalTexProjectImport(true);
+        }
+    });
+    connect(worker, &OverleafClient::busyChanged, this, [this, worker]() {
+        if (m_externalTexImportClient != worker || worker->busy())
+            return;
+        if (m_externalTexImportStage == ExternalTexImportAuthenticating
+                && !worker->error().isEmpty()) {
+            finishExternalTexProjectImport(false,
+                tr("Could not reconnect to the selected Overleaf account: %1").arg(worker->error()));
+        } else if (m_externalTexImportStage == ExternalTexImportListing
+                   && !worker->error().isEmpty()) {
+            finishExternalTexProjectImport(false,
+                tr("The project may have been created, but the account could not be refreshed: %1")
+                .arg(worker->error()));
+        } else if (m_externalTexImportStage == ExternalTexImportListing) {
+            QTimer::singleShot(0, this, [this, worker]() {
+                if (m_externalTexImportClient != worker || worker->busy()
+                        || m_externalTexImportStage != ExternalTexImportListing)
+                    return;
+                for (const QVariant &entry : worker->projects()) {
+                    const QVariantMap project = entry.toMap();
+                    if (project.value(QStringLiteral("id")).toString() == m_externalTexImportProjectId
+                            && !project.value(QStringLiteral("trashed")).toBool()) {
+                        m_externalTexImportStage = ExternalTexImportLoadingFiles;
+                        worker->loadProjectFiles(m_externalTexImportProjectId);
+                        return;
+                    }
+                }
+                finishExternalTexProjectImport(false,
+                    tr("The project may have been created, but it was not found in the refreshed account list."));
+            });
+        }
+    });
+
+    if (!worker->openOfflineAccount(address, userId)) {
+        finishExternalTexProjectImport(false,
+            tr("The selected Overleaf account is unavailable: %1").arg(worker->error()));
+        return false;
+    }
+    worker->resumeSavedSession();
+    if (!worker->busy() && !worker->error().isEmpty()) {
+        finishExternalTexProjectImport(false,
+            tr("Could not reconnect to the selected Overleaf account: %1").arg(worker->error()));
+        return false;
+    }
+    emit externalTexProjectImportChanged();
+    return true;
+}
+
+void OverleafClient::resolveExternalTexProjectConflict(bool replace)
+{
+    if (m_externalTexImportStage != ExternalTexImportAwaitingOverwrite
+            || m_externalTexImportClient.isNull())
+        return;
+    if (!replace) {
+        finishExternalTexProjectImport(false,
+            tr("The project was created, but the existing file was not replaced."));
+        return;
+    }
+    m_externalTexImportStage = ExternalTexImportUploading;
+    emit externalTexProjectImportChanged();
+    m_externalTexImportClient->overwriteProjectFile(m_externalTexImportProjectId,
+            QStringLiteral("/"), m_externalTexImportUrl, m_externalTexImportConflictId,
+            m_externalTexImportConflictType);
+}
+
+void OverleafClient::finishExternalTexProjectImport(bool success, const QString &message)
+{
+    OverleafClient *worker = m_externalTexImportClient.data();
+    if (!worker)
+        return;
+    const QString projectId = m_externalTexImportProjectId;
+    const QString resultMessage = message;
+    const QString targetServer = m_externalTexImportServer;
+    const QString targetUserId = m_externalTexImportUserId;
+    m_externalTexImportClient.clear();
+    m_externalTexImportStage = ExternalTexImportIdle;
+    m_externalTexImportConflictId.clear();
+    m_externalTexImportConflictType.clear();
+    m_externalTexImportError = resultMessage;
+    if (success && server() == targetServer && userId() == targetUserId && !offline())
+        refreshProjects();
+    worker->deleteLater();
+    emit externalTexProjectImportChanged();
+    emit externalTexProjectImportFinished(success, projectId, resultMessage);
 }
 
 void OverleafClient::changeProjectTrash(const QString &projectId, const QString &action)
@@ -2397,7 +3278,8 @@ void OverleafClient::loadProjects(bool reconnecting)
         emit projectsChanged();
         emit projectsCachedChanged();
         writeProjectCache();
-        rememberCachedAccount();
+        if (!m_isolatedAccountWorker)
+            rememberCachedAccount();
         if (!m_userId.isEmpty() && !m_pendingSessionCookies.isEmpty()) {
             QString sessionError;
             if (!saveSession(&sessionError))
@@ -2407,7 +3289,8 @@ void OverleafClient::loadProjects(bool reconnecting)
             m_authenticated = true;
             emit authenticatedChanged();
         }
-        rememberConnectedServer();
+        if (!m_isolatedAccountWorker)
+            rememberConnectedServer();
         setBusy(false);
         if (reconnecting) {
             m_offline = false;

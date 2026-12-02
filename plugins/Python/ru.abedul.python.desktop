@@ -1,0 +1,19 @@
+[Desktop Entry]
+Type=Application
+Name=Плагин Python
+Name[ru]=Плагин Python
+Icon=ru.abedul.python
+Exec=/usr/bin/ru.abedul.python
+X-Nemo-Application-Type=silica-qt5
+X-Nemo-Single-Instance=no
+X-Aurora-Single-Cover=yes
+
+[X-Application]
+Permissions=ru.abedul.python@ru.abedul.python
+OrganizationName=ru.abedul
+ApplicationName=python
+ExecDBus=/usr/bin/ru.abedul.python --service
+ExportDBusInterfaces=ru.abedul.python
+
+[X-Aurora-Application]
+Orientation=All

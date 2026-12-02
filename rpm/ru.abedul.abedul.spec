@@ -1,12 +1,12 @@
 %define __provides_exclude_from ^(%{_datadir}/%{name}/lib/|%{_datadir}/%{name}/ru/auroraos/amberpdf/).*$
 %define __requires_exclude ^lib(jpeg|turbojpeg|pdfium|amberpdf|amberpdfqmlplugin)\\.so.*$
 
-Name:       ru.arpolend.abedul
+Name:       ru.abedul.abedul
 Summary:    Native Overleaf client for Aurora OS
-Version:    2.0.0
-Release:    1
+Version:    2.1.0
+Release:    16
 Group:      Qt/Qt
-License:    WTFPL and BSD-3-Clause and IJG
+License:    WTFPL and BSD-3-Clause and IJG and X11
 URL:        https://github.com/Arpolend2/Abedul
 Source0:    %{name}-%{version}.tar.bz2
 
@@ -15,11 +15,14 @@ Requires:       aurora-controls
 Requires:       nemo-qml-plugin-notifications-qt5
 BuildRequires:  pkgconfig(auroraapp)
 BuildRequires:  pkgconfig(aurorawebview)
+BuildRequires:  pkgconfig(runtime-manager-qt5)
 BuildRequires:  pkgconfig(Qt5Core)
+BuildRequires:  pkgconfig(Qt5DBus)
 BuildRequires:  pkgconfig(Qt5Gui)
 BuildRequires:  pkgconfig(Qt5Network)
 BuildRequires:  pkgconfig(Qt5Qml)
 BuildRequires:  pkgconfig(Qt5Quick)
+BuildRequires:  pkgconfig(zlib)
 BuildRequires:  qt5-qttools-linguist
 
 %description

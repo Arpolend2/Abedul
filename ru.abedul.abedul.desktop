@@ -1,0 +1,20 @@
+[Desktop Entry]
+Type=Application
+Name=Abedul
+Comment=Overleaf client
+Comment[ru]=Клиент Overleaf
+Icon=ru.abedul.abedul
+Exec=ru.abedul.abedul
+X-Nemo-Application-Type=silica-qt5
+X-Nemo-Single-Instance=yes
+MimeType=text/x-tex;text/x-python;text/x-python3;
+
+[X-Application]
+Intents=OpenURI
+Permissions=Internet;DeviceInfo;Downloads;UserDirs;MediaIndexing;ru.abedul.tinytex@ru.abedul.tinytex;ru.abedul.typst@ru.abedul.typst;ru.abedul.python@ru.abedul.python
+OrganizationName=ru.abedul
+ApplicationName=abedul
+
+[X-Aurora-Application]
+Orientation=All
+IconMode=Crop

@@ -3,18 +3,158 @@ import Sailfish.Silica 1.0
 import Aurora.Controls 1.0
 import ru.auroraos.amberpdf 1.0
 import Abedul 1.0
+import "../PythonBlocks.js" as PythonBlocks
+import "../PythonInsertion.js" as PythonInsertion
+import "../PythonCompletion.js" as PythonCompletion
 
 Page {
     id: page
     allowedOrientations: Orientation.All
     property string projectId
     property string projectName
-    readonly property bool offline: overleafClient.offline === true
+    property bool localMode: false
+    property string initialFile: ""
+    property int initialCursorPosition: -1
+    readonly property bool typstProject: localMode && typeof localProjects !== "undefined"
+                                         && typeof localProjects.projectType === "function"
+                                         && localProjects.projectType(projectId) === "typst"
+    readonly property var localCompiler: typstProject
+                                         ? (typeof typst !== "undefined" ? typst : null)
+                                         : (typeof tinyTeX !== "undefined" ? tinyTeX : null)
+    readonly property var python: typeof pythonClient !== "undefined" ? pythonClient : null
+    readonly property var documentClient: localMode ? localProjectClient : overleafClient
+    readonly property var pageDraftStore: localMode ? localDraftStore : draftStore
+    readonly property string draftServer: localMode ? "abedul-local" : overleafClient.server
+    property string draftProjectId: ""
+    readonly property bool offline: !localMode && overleafClient.offline === true
+    readonly property bool localCompilationLogAvailable: localMode && !!localCompiler
+        && localCompiler.projectName === projectId && !localCompiler.busy && localCompiler.log.length > 0
     property string compileRoot: ""
     property string currentFile: ""
+    readonly property bool bibliographyFile: /\.bib$/i.test(currentFile)
+    property string doiNotice: ""
     property bool largeScreen: Screen.sizeCategory >= Screen.Large
     readonly property bool wideTablet: largeScreen && width > height
-    readonly property bool editorActionsInMore: !wideTablet
+    readonly property real editorToolbarMargins: {
+        // The AppBar can shrink its title; its current title width is not a fixed margin.
+        var sideMargin = editorAppBar._landscape && !Screen._isTablet
+                         ? Theme.horizontalPageMargin : Theme.dp(4)
+        return editorAppBar._leftCutoutInset + sideMargin
+                + Math.max(editorAppBar._rightCutoutInset + Theme.dp(4), sideMargin)
+    }
+    readonly property bool compactToolbarLabels: editorAppBarScroller.width
+        < editorToolbarMargins + 2 * Theme.dp(72) + 2 * Theme.horizontalPageMargin
+          + filesLabelMetrics.width + moreLabelMetrics.width
+    property TextMetrics filesLabelMetrics: TextMetrics {
+        text: qsTr("Files")
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.fontSizeSmall
+    }
+    property TextMetrics moreLabelMetrics: TextMetrics {
+        text: qsTr("More")
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.fontSizeSmall
+    }
+    readonly property var editorToolbarLayout: {
+        var actions = [
+            { item: archiveAction, available: !page.localMode },
+            { item: externalPdfAction, available: !page.localMode },
+            { item: searchAction, available: true },
+            { item: chatAction, available: !page.offline && !page.localMode },
+            { item: historyAction, available: !page.offline && !page.localMode },
+            { item: sharingAction, available: !page.offline && !page.localMode },
+            { item: commentsAction, available: !page.offline && !page.localMode },
+            { item: reversoAction, available: true },
+            { item: doiAction, available: page.bibliographyFile },
+            { item: wolframAction, available: true },
+            { item: sciHubAction, available: true },
+            { item: aiAction, available: page.aiEnabled },
+            { item: shortcutsAction, available: true },
+            { item: settingsAction, available: true },
+            { item: compilationLogAction, available: page.localMode },
+            { item: compileAction, available: true }
+        ]
+        var hidden = overleafClient.hiddenEditorActions
+        var available = editorAppBarScroller.width - page.editorToolbarMargins - filesAction.implicitWidth
+        var candidates = []
+        var required = 0
+        var hasHidden = false
+        for (var i = 0; i < actions.length; ++i) {
+            var action = actions[i]
+            if (!action.available)
+                continue
+            if (hidden.indexOf(action.item.objectName) !== -1) {
+                hasHidden = true
+            } else {
+                candidates.push(action.item)
+                required += action.item.implicitWidth
+            }
+        }
+        if (hasHidden || required > available)
+            available -= moreAction.implicitWidth
+        var overflow = []
+        var ordered = []
+        // Prefer actions explicitly restored in Settings, then core actions.
+        var priority = overleafClient.editorActionPriority
+        for (var p = 0; p < priority.length; ++p) {
+            for (var k = 0; k < candidates.length; ++k) {
+                if (candidates[k].objectName === priority[p] && ordered.indexOf(candidates[k]) === -1)
+                    ordered.push(candidates[k])
+            }
+        }
+        for (var j = candidates.length - 1; j >= 0; --j) {
+            if ((candidates[j] === compileAction || candidates[j] === compilationLogAction)
+                    && ordered.indexOf(candidates[j]) === -1)
+                ordered.push(candidates[j])
+        }
+        for (var r = candidates.length - 1; r >= 0; --r) {
+            if (ordered.indexOf(candidates[r]) === -1)
+                ordered.push(candidates[r])
+        }
+        for (var n = 0; n < ordered.length; ++n) {
+            var item = ordered[n]
+            if (item.implicitWidth <= available)
+                available -= item.implicitWidth
+            else
+                overflow.push(item.objectName)
+        }
+        return { overflow: overflow, hasHidden: hasHidden }
+    }
+    function editorActionShown(name) {
+        return overleafClient.hiddenEditorActions.indexOf(name) === -1
+    }
+    function editorActionOnToolbar(name) {
+        return page.editorActionShown(name) && page.editorToolbarLayout.overflow.indexOf(name) === -1
+    }
+    function editorActionInMore(name) {
+        return !page.editorActionShown(name) || page.editorToolbarLayout.overflow.indexOf(name) !== -1
+    }
+    function openCompilationLog() {
+        if (localCompilationLogAvailable)
+            pageStack.push(compilationLogPage, {
+                "logText": localCompiler.log,
+                "diagnostics": page.typstProject ? localCompiler.diagnostics : []
+            })
+    }
+    function openCompileDiagnostic(diagnostic) {
+        if (!page.typstProject || !diagnostic || !diagnostic.path)
+            return false
+        if (diagnostic.path !== currentFile && !openProjectFile(diagnostic.path))
+            return false
+        var lines = editor.text.split("\n")
+        var row = Math.min(diagnostic.line, lines.length) - 1
+        var position = 0
+        for (var i = 0; i < row; ++i)
+            position += lines[i].length + 1
+        position += Math.min(diagnostic.column - 1, lines[row].length)
+        editor._editor.cursorPosition = position
+        editor._editor.forceActiveFocus()
+        var rect = editor._editor.positionToRectangle(position)
+        var mapped = editor._editor.mapToItem(codePane.contentItem, rect.x, rect.y)
+        codePane.contentY = Math.max(0, Math.min(codePane.contentHeight - codePane.height,
+                                               mapped.y - codePane.height / 2))
+        return true
+    }
     property var attachedPdfPage: null
     property bool hasStandaloneDraft: false
     property bool showingCachedFile: false
@@ -23,6 +163,16 @@ Page {
     property string baseText: ""
     property bool baseKnown: false
     property string actionError: ""
+    property bool pythonResultVisible: false
+    property bool pythonWaiting: false
+    property string pythonResultText: ""
+    property var pythonResultPlots: []
+    property string pythonFullScreenSource: ""
+    property int pendingPythonHighlightStart: -1
+    property int pendingPythonHighlightLength: 0
+    property string pendingPythonHighlightText: ""
+    property string pendingPythonHighlightFile: ""
+    property bool pythonFormatting: false
     property string pendingCompileRoot: ""
     property bool deferOpen: false
     property bool started: false
@@ -33,6 +183,7 @@ Page {
     readonly property string keyboardShortcutHintText: {
         var shortcuts = [
             qsTr("Ctrl+S: Save and compile"),
+            qsTr("Ctrl+P: Run the Python block under the cursor"),
             qsTr("Ctrl+Y: Redo"),
             qsTr("Ctrl+F: Find and replace"),
             qsTr("Ctrl+W: Solve the equation with WolframAlpha"),
@@ -55,14 +206,70 @@ Page {
     property string coverSnippetFile: ""
     property bool coverHasEdits: false
     readonly property bool coverSideBySide: panes.sideBySide
+    function typstSuggestion(text, cursor) {
+        var state = "normal", depth = 0
+        for (var i = 0; i < cursor; ++i) {
+            var pair = text.substr(i, 2), triple = text.substr(i, 3), c = text.charAt(i)
+            if (state === "comment") {
+                if (pair === "/*") { ++depth; ++i }
+                else if (pair === "*/") { if (--depth === 0) state = "normal"; ++i }
+            } else if (state === "line") {
+                if (c === "\n") state = "normal"
+            } else if (state === "rawblock") {
+                if (triple === "```") { state = "normal"; i += 2 }
+            } else if (state === "string" || state === "raw") {
+                if (c === "\\") ++i
+                else if (c === (state === "string" ? "\"" : "`")) state = "normal"
+            } else if (triple === "```") { state = "rawblock"; i += 2 }
+            else if (pair === "/*") { state = "comment"; depth = 1; ++i }
+            else if (pair === "//") { state = "line"; ++i }
+            else if (c === "\"") state = "string"
+            else if (c === "`") state = "raw"
+            else if (c === "\\") ++i
+        }
+        if (state !== "normal" || /[a-zA-Z0-9_-]/.test(text.charAt(cursor)))
+            return null
+        var match = text.substring(0, cursor).match(/#([a-zA-Z][a-zA-Z0-9_-]*)$/)
+        if (!match)
+            return null
+        var slashCount = 0
+        for (var s = cursor - match[0].length - 1; s >= 0 && text.charAt(s) === "\\"; --s)
+            ++slashCount
+        if (slashCount % 2)
+            return null
+        var commands = ["set", "show", "let", "import", "include", "if", "for", "while",
+                        "text", "heading", "par", "align", "center", "page", "image",
+                        "figure", "table", "grid", "link", "ref", "cite", "bibliography",
+                        "math", "strong", "emph", "underline", "strike", "raw", "list", "enum"]
+        for (var j = 0; j < commands.length; ++j) {
+            if (commands[j] === match[1])
+                return null
+        }
+        for (j = 0; j < commands.length; ++j) {
+            if (commands[j].indexOf(match[1]) === 0) {
+                var suffix = commands[j].substring(match[1].length)
+                return { completion: suffix, display: suffix, snippet: false }
+            }
+        }
+        return null
+    }
     readonly property var latexSuggestion: {
         var input = editor._editor
-        if (page.aiSuggestion.length || page.offline || !page.initialized || !editor.enabled || input.inputMethodComposing
-                || input.selectionStart !== input.selectionEnd
-                || (currentFile.length && !/\.(tex|sty|cls|bib)$/i.test(currentFile)))
+        if (page.aiSuggestion.length || !page.initialized || !editor.enabled || input.inputMethodComposing
+                || input.selectionStart !== input.selectionEnd)
             return null
         var text = input.text
         var cursor = input.cursorPosition
+        if (/\.py$/i.test(currentFile))
+            return page.offline ? null : PythonCompletion.suggest(text, cursor)
+        if (page.bibliographyFile && doiCompletion.suggestion)
+            return doiCompletion.suggestion
+        if (page.offline)
+            return null
+        if (/\.typ$/i.test(currentFile))
+            return page.typstSuggestion(text, cursor)
+        if (currentFile.length && !/\.(tex|sty|cls|bib)$/i.test(currentFile))
+            return null
         var start = text.lastIndexOf("\n", cursor - 1) + 1
         var line = text.substring(start, cursor)
         var escaped = false
@@ -80,12 +287,15 @@ Page {
                 fig: "figure", figure: "figure", table: "table",
                 align: "align", gather: "gather", itemize: "itemize",
                 enumerate: "enumerate", center: "center", quote: "quote",
-                verbatim: "verbatim"
+                verbatim: "verbatim", lstlisting: "lstlisting",
+                lstpython: "lstlisting"
             }
             if (snippets.hasOwnProperty(snippetMatch[1])) {
                 var name = snippets[snippetMatch[1]]
-                return { completion: "", display: " -> \\begin{" + name + "}...",
-                         snippet: true, environment: name, prefixLength: snippetMatch[1].length + 1 }
+                var options = snippetMatch[1] === "lstpython" ? "[language=Python]" : ""
+                return { completion: "", display: " -> \\begin{" + name + "}" + options + "...",
+                         snippet: true, environment: name, environmentOptions: options,
+                         prefixLength: snippetMatch[1].length + 1 }
             }
         }
         var environment = line.match(/\\(?:begin|end)\{([a-zA-Z*]*)$/)
@@ -103,6 +313,7 @@ Page {
                 "eqnarray", "equation", "align", "gather", "multline",
                 "document", "figure", "table", "tabular", "itemize",
                 "enumerate", "description", "abstract", "verbatim",
+                "lstlisting",
                 "array", "cases", "center", "flushleft", "flushright",
                 "matrix", "pmatrix", "bmatrix", "vmatrix", "theorem",
                 "proof", "quote", "quotation", "minipage", "tikzpicture"
@@ -184,6 +395,8 @@ Page {
     }
     readonly property string latexCompletion: latexSuggestion ? latexSuggestion.completion : ""
     readonly property bool completionAvailable: editor._editor.activeFocus && !!latexSuggestion
+        && !editor._editor.readOnly
+        && (!latexSuggestion.doi || latexSuggestion.ready)
     property bool completionTabHintActive: false
     property bool completionWasAvailable: false
     readonly property bool aiEnabled: aiClient.aiEnabled
@@ -199,6 +412,48 @@ Page {
     property bool aiCompletionPending: false
     onAiEnabledChanged: clearAiCompletion()
     onOfflineChanged: if (page.offline) clearAiCompletion()
+    DoiCompletion {
+        id: doiCompletion
+        objectName: "editorDoiCompletion"
+        text: editor.text
+        cursor: editor._editor.cursorPosition
+        file: page.currentFile
+        active: page.bibliographyFile && page.initialized && editor.enabled
+                && page.status === PageStatus.Active && editor._editor.activeFocus
+                && !editor._editor.inputMethodComposing && !page.aiSuggestion.length
+                && editor._editor.selectionStart === editor._editor.selectionEnd
+    }
+    function acceptDoiCompletion() {
+        var result = doiCompletion.insertion()
+        if (!result || editor._editor.readOnly || !completionKeys.replace(result.start, result.end, result.text)) {
+            page.actionError = qsTr("The document changed or cannot be edited. Request the BibTeX entry again.")
+            return
+        }
+        editor._editor.cursorPosition = result.start + result.text.length
+        if (result.renamed)
+            page.doiNotice = qsTr("The citation key already exists. Using %1.").arg(result.key)
+    }
+    function openDoiDialog() {
+        if (!page.bibliographyFile || !page.initialized || !editor.enabled)
+            return
+        var source = editor.text
+        var file = page.currentFile
+        var position = editor._editor.cursorPosition
+        var dialog = pageStack.push(Qt.resolvedUrl("DoiInsertDialog.qml"), {
+            documentText: source, insertionPosition: position, editable: !editor._editor.readOnly
+        })
+        dialog.accepted.connect(function() {
+            if (!page.initialized || editor._editor.readOnly || !editor.enabled || page.currentFile !== file
+                    || editor.text !== source || !dialog.insertion || !dialog.insertion.text
+                    || !completionKeys.replace(position, position, dialog.insertion.text)) {
+                page.actionError = qsTr("The document changed or cannot be edited. Request the BibTeX entry again.")
+                return
+            }
+            editor._editor.cursorPosition = position + dialog.insertion.text.length
+            if (dialog.insertion.renamed)
+                page.doiNotice = qsTr("The citation key already exists. Using %1.").arg(dialog.insertion.key)
+        })
+    }
     OpenRouterClient {
         id: aiClient
         objectName: "editorAiClient"
@@ -315,6 +570,18 @@ Page {
         reversoPopup.translateText(text)
     }
     onCurrentFileChanged: {
+        doiNotice = ""
+        clearPythonHighlight()
+        pendingPythonHighlightStart = -1
+        pendingPythonHighlightLength = 0
+        pendingPythonHighlightText = ""
+        pendingPythonHighlightFile = ""
+        pythonResultVisible = false
+        pythonResultPlots = []
+        pythonFullScreenSource = ""
+        if (pythonWaiting && python)
+            python.invalidate()
+        pythonWaiting = false
         closeWolframResult()
         aiGeneratorPopup.close()
         if (reversoPopup.showing && reversoPopup.reverseDirection)
@@ -343,6 +610,15 @@ Page {
         if (!aiGeneratorPopup.showing)
             aiGeneratorClient.reload()
         aiGeneratorPopup.open()
+    }
+    function openSciHub() {
+        closeWolframResult()
+        closeWolframInput()
+        reversoPopup.close()
+        aiGeneratorPopup.close()
+        clearAiCompletion()
+        sciHubPopup.visible = true
+        sciHubInput.forceActiveFocus()
     }
     function openSciHubSearch() {
         var url = overleafClient.sciHubSearchUrl(sciHubInput.text)
@@ -457,23 +733,25 @@ Page {
     property string pendingSnapshotText: ""
     property string compiledSnapshotFile: ""
     property string compiledSnapshotText: ""
-    property bool compileInProgress: overleafClient.pdfBusy
-                                     || (pendingCompileRoot.length > 0 && overleafClient.sourceBusy)
-    property bool openingSource: started && overleafClient.sourceBusy && !pendingCompileRoot.length
+    property bool compileInProgress: documentClient.pdfBusy
+                                     || (pendingCompileRoot.length > 0 && documentClient.sourceBusy)
+    property bool openingSource: started && documentClient.sourceBusy && !pendingCompileRoot.length
     property bool lightEditorText: editor.color.r * 0.299 + editor.color.g * 0.587
                                    + editor.color.b * 0.114 > 0.5
     property color editorBackground: Theme.colorScheme === Theme.LightOnDark ? "black" : "white"
     property LatexHighlighter highlighter: LatexHighlighter {
-        textDocument: page.currentFile.match(/\.(tex|sty|cls|bib)$/i)
+        textDocument: page.currentFile.match(/\.(tex|sty|cls|bib|typ|py)$/i)
                       ? editor._editor.textDocument : null
         commandColor: page.lightEditorText ? "#82b1ff" : "#005cc5"
         commentColor: page.lightEditorText ? "#83c98b" : "#216e39"
         mathColor: page.lightEditorText ? "#ffbd72" : "#9a4500"
         argumentColor: page.lightEditorText ? "#d6a5ff" : "#6f42a1"
         bibMode: /\.bib$/i.test(page.currentFile)
+        typstMode: /\.typ$/i.test(page.currentFile)
+        pythonMode: /\.py$/i.test(page.currentFile)
     }
-    backNavigation: !dirty && !overleafClient.sourceBusy
-    forwardNavigation: !panes.sideBySide && !!attachedPdfPage && !overleafClient.sourceBusy
+    backNavigation: !dirty && !documentClient.sourceBusy
+    forwardNavigation: !panes.sideBySide && !!attachedPdfPage && !documentClient.sourceBusy
     _clickablePageIndicators: !utilityPopupOpen
 
     function updatePdfNavigation() {
@@ -483,8 +761,7 @@ Page {
             pdfNavigationTimer.restart()
             return
         }
-        if (attachedPdfPage && pageStack.currentPage === attachedPdfPage && page.wideTablet
-                && attachedPdfPage.width > attachedPdfPage.height) {
+        if (attachedPdfPage && pageStack.currentPage === attachedPdfPage && panes.sideBySide) {
             pageStack.navigateBack(PageStackAction.Immediate)
             pdfNavigationTimer.restart()
             return
@@ -525,7 +802,6 @@ Page {
             AppBar {
                 id: pdfPageAppBar
                 objectName: "pdfPageAppBar"
-                visible: page.editorActionsInMore
                 width: parent.width
                 headerText: page.projectName
                 maximumHeaderWidth: Theme.dp(360)
@@ -538,14 +814,14 @@ Page {
                     objectName: "pdfPageCompile"
                     context: qsTr("Compile")
                     icon.source: "image://theme/icon-m-play"
-                    enabled: !page.offline && !overleafClient.sourceBusy && !overleafClient.pdfBusy
+                    enabled: !page.offline && !documentClient.sourceBusy && !documentClient.pdfBusy
                     onClicked: page.saveAndCompile()
                 }
                 AppBarButton {
                     objectName: "pdfPageOpenExternal"
                     context: qsTr("Open PDF in another app")
                     icon.source: "image://theme/icon-m-file-pdf"
-                    enabled: overleafClient.pdfPath.length > 0 && !overleafClient.pdfBusy
+                    enabled: !page.localMode && documentClient.pdfPath.length > 0 && !documentClient.pdfBusy
                     onClicked: externalPdf.open()
                 }
             }
@@ -558,7 +834,7 @@ Page {
             SilicaFlickable {
                 id: pdfPageFlick
                 anchors {
-                    top: page.editorActionsInMore ? pdfPageAppBar.bottom : parent.top
+                    top: pdfPageAppBar.bottom
                     left: parent.left
                     right: parent.right
                     bottom: parent.bottom
@@ -573,14 +849,59 @@ Page {
         }
     }
 
+    function editorBase(text) {
+        return localMode ? text.replace(/\r\n/g, "\n").replace(/\r/g, "\n") : text
+    }
+
+    function canInsertPythonAtCursor() {
+        return initialized && editor.enabled && currentFile.length > 0
+                && /\.tex$/i.test(currentFile) && !typstProject && !offline
+                && !documentClient.sourceBusy && editor._editor.cursorPosition >= 0
+                && editor._editor.cursorPosition <= editor.text.length
+    }
+
+    function insertPythonBlock(source) {
+        if (!canInsertPythonAtCursor()) {
+            actionError = qsTr("Open a TeX document in the current project first.")
+            return false
+        }
+        var result = PythonInsertion.insertBlock(
+                    editor.text, editor._editor.cursorPosition, source)
+        if (result.error === "contains-closing-tag") {
+            actionError = qsTr("This code contains the listing closing tag. Add it as a .py file instead.")
+            return false
+        }
+        editor.text = result.text
+        editor._editor.cursorPosition = result.cursorPosition
+        actionError = ""
+        return true
+    }
+
+    function insertPythonListingReference(path) {
+        if (!canInsertPythonAtCursor()) {
+            actionError = qsTr("Open a TeX document in the current project first.")
+            return false
+        }
+        var result = PythonInsertion.insertListingReference(
+                    editor.text, editor._editor.cursorPosition, path)
+        if (result.error === "invalid-path") {
+            actionError = qsTr("The Python file name cannot be used in a LaTeX listing.")
+            return false
+        }
+        editor.text = result.text
+        editor._editor.cursorPosition = result.cursorPosition
+        actionError = ""
+        return true
+    }
+
     function saveDraft() {
         if (offline)
             return
         if (dirty) {
             var saved = currentFile.length
-                ? draftStore.saveFileWithBase(overleafClient.server, projectId, currentFile,
+                ? pageDraftStore.saveFileWithBase(page.draftServer, draftProjectId, currentFile,
                                               editor.text, baseText, baseKnown)
-                : draftStore.save(overleafClient.server, projectId, editor.text)
+                : pageDraftStore.save(page.draftServer, draftProjectId, editor.text)
             if (saved)
                 dirty = false
         }
@@ -673,12 +994,12 @@ Page {
                 || view.status !== PdfDocument.Ready || view.width <= 0 || view.height <= 0)
             return
         var revision = coverPdfRevision
-        var pdfPath = overleafClient.pdfPath
+        var pdfPath = documentClient.pdfPath
         var scale = 256 / Math.max(view.width, view.height)
         var targetWidth = Math.max(1, Math.round(view.width * scale))
         var targetHeight = Math.max(1, Math.round(view.height * scale))
         var started = view.grabToImage(function(result) {
-            if (revision !== page.coverPdfRevision || pdfPath !== overleafClient.pdfPath
+            if (revision !== page.coverPdfRevision || pdfPath !== documentClient.pdfPath
                     || view !== pdfLoader.item || !view.visible
                     || Qt.application.state !== Qt.ApplicationActive)
                 return
@@ -693,7 +1014,7 @@ Page {
         if (started && typeof overleafClient.setCoverEditor === "function") {
             overleafClient.setCoverEditor(page)
             overleafClient.coverShowsProjects = false
-            if (typeof overleafClient.probeProjectComments === "function")
+            if (!localMode && typeof overleafClient.probeProjectComments === "function")
                 overleafClient.probeProjectComments(projectId)
         }
     }
@@ -701,7 +1022,7 @@ Page {
     function saveAndCompile() {
         if (offline)
             return
-        if (overleafClient.sourceBusy || overleafClient.pdfBusy)
+        if (documentClient.sourceBusy || documentClient.pdfBusy)
             return
         actionError = ""
         if (!currentFile.length) {
@@ -709,34 +1030,160 @@ Page {
             return
         }
         if (!compileRoot.length) {
-            actionError = qsTr("Open a .tex file first to select the main document.")
+            actionError = typstProject ? qsTr("Open a .typ file first to select the main document.")
+                                       : qsTr("Open a .tex file first to select the main document.")
             return
         }
         saveDraft()
         if (dirty)
             return
         pendingCompileRoot = compileRoot
-        overleafClient.saveProjectSource(projectId, currentFile, baseText, baseKnown, editor.text)
+        documentClient.saveProjectSource(projectId, currentFile, baseText, baseKnown, editor.text)
     }
 
-    function saveBeforeFileOperation() {
-        if (!currentFile.length || overleafClient.sourceBusy)
+    function clearPythonHighlight() {
+        pythonFormatting = true
+        try {
+            highlighter.clearPythonHighlight()
+        } finally {
+            pythonFormatting = false
+        }
+    }
+
+    function runPythonBlock() {
+        var wholeFile = /\.py$/i.test(currentFile)
+        var blockFile = /\.(tex|typ)$/i.test(currentFile)
+        var result = wholeFile
+                     ? { ok: true, source: editor.text, start: 0, end: editor.text.length }
+                     : blockFile ? PythonBlocks.extract(editor.text, editor._editor.cursorPosition,
+                                                       /\.typ$/i.test(currentFile)) : null
+        if (blockFile && !result.ok)
+            return
+        if (pythonWaiting && python)
+            python.invalidate()
+        pythonWaiting = false
+        clearPythonHighlight()
+        pendingPythonHighlightStart = -1
+        pendingPythonHighlightLength = 0
+        pendingPythonHighlightText = ""
+        pendingPythonHighlightFile = ""
+        if (/\.tex$/i.test(currentFile)) {
+            pythonFormatting = true
+            try {
+                highlighter.highlightPythonFocus(result.start, result.end - result.start)
+            } finally {
+                pythonFormatting = false
+            }
+        }
+        pythonResultVisible = true
+        pythonResultText = ""
+        pythonResultPlots = []
+        pythonFullScreenSource = ""
+        if (!/\.(tex|typ|py)$/i.test(currentFile)) {
+            pythonResultText = qsTr("Open a TeX, Typst or Python document first.")
+        } else if (!python) {
+            pythonResultText = qsTr("The Python plugin is unavailable.")
+        } else if (python.busy) {
+            pythonResultText = qsTr("A Python block is already running.")
+        } else {
+            if (result.ok) {
+                pendingPythonHighlightStart = result.start
+                pendingPythonHighlightLength = result.end - result.start
+                pendingPythonHighlightText = editor.text
+                pendingPythonHighlightFile = currentFile
+                pythonWaiting = true
+                pythonResultText = qsTr("Running Python…")
+                python.run(result.source)
+            }
+        }
+        if (!panes.sideBySide && page.status === PageStatus.Active) {
+            if (!attachedPdfPage)
+                updatePdfNavigation()
+            if (attachedPdfPage)
+                pageStack.navigateForward()
+        }
+    }
+
+    onCompileInProgressChanged: {
+        if (compileInProgress) {
+            clearPythonHighlight()
+            pendingPythonHighlightStart = -1
+            pendingPythonHighlightLength = 0
+            pendingPythonHighlightText = ""
+            pendingPythonHighlightFile = ""
+            pythonResultPlots = []
+            pythonFullScreenSource = ""
+            pythonResultVisible = false
+            pythonWaiting = false
+            if (python)
+                python.invalidate()
+        }
+    }
+
+    Connections {
+        target: page.python
+        onFinished: {
+            if (!page.pythonWaiting)
+                return
+            page.pythonWaiting = false
+            var sections = []
+            if (standardOutput.length)
+                sections.push(qsTr("Standard output:") + "\n" + standardOutput)
+            if (standardError.length)
+                sections.push(qsTr("Standard error:") + "\n" + standardError)
+            if (error.length)
+                sections.push(error)
+            page.pythonResultText = sections.length ? sections.join("\n\n") : qsTr("Python finished without output.")
+            page.pythonResultPlots = plots || []
+            if (executed && /\.typ$/i.test(page.currentFile) && page.pendingPythonHighlightStart >= 0
+                    && page.pendingPythonHighlightFile === page.currentFile
+                    && page.pendingPythonHighlightText === editor.text) {
+                page.pythonFormatting = true
+                try {
+                    highlighter.highlightPythonRange(page.pendingPythonHighlightStart,
+                                                     page.pendingPythonHighlightLength)
+                } finally {
+                    page.pythonFormatting = false
+                }
+            }
+            page.pendingPythonHighlightStart = -1
+            page.pendingPythonHighlightLength = 0
+            page.pendingPythonHighlightText = ""
+            page.pendingPythonHighlightFile = ""
+        }
+    }
+
+    function saveLocalFile() {
+        if (!localMode || !currentFile.length || documentClient.sourceBusy)
             return false
         saveDraft()
         if (dirty)
             return false
-        overleafClient.saveProjectSource(projectId, currentFile, baseText, baseKnown, editor.text)
+        actionError = ""
+        pendingCompileRoot = ""
+        documentClient.saveProjectSource(projectId, currentFile, baseText, baseKnown, editor.text)
+        return !documentClient.sourceError.length && !dirty && editor.text === editorBase(baseText)
+    }
+
+    function saveBeforeFileOperation() {
+        if (!currentFile.length || documentClient.sourceBusy)
+            return false
+        saveDraft()
+        if (dirty)
+            return false
+        documentClient.saveProjectSource(projectId, currentFile, baseText, baseKnown, editor.text)
         return true
     }
 
     function finishFileOperationSave(path, text) {
-        if (path !== currentFile || editor.text !== text) {
+        if (path !== currentFile || editor.text !== editorBase(text)) {
             saveDraft()
             return false
         }
         baseText = text
         baseKnown = true
-        if (!draftStore.saveFileWithBase(overleafClient.server, projectId, path, text, text, true)) {
+        if (!pageDraftStore.saveFileWithBase(page.draftServer, draftProjectId, path,
+                                             editorBase(text), text, true)) {
             dirty = true
             return false
         }
@@ -757,9 +1204,9 @@ Page {
         if (currentFile.length && includes(currentFile)) {
             currentFile = mapped(currentFile)
             if (currentFile.length) {
-                if (!draftStore.saveFileWithBase(overleafClient.server, projectId, currentFile,
+                if (!pageDraftStore.saveFileWithBase(page.draftServer, draftProjectId, currentFile,
                                                  editor.text, baseText, baseKnown))
-                    error = draftStore.error
+                    error = pageDraftStore.error
             } else {
                 initialized = false
                 editor.text = ""
@@ -769,14 +1216,14 @@ Page {
                 dirty = false
                 initialized = true
             }
-            if (!draftStore.saveLastFile(overleafClient.server, projectId, currentFile) && !error.length)
-                error = draftStore.error
+            if (!pageDraftStore.saveLastFile(page.draftServer, draftProjectId, currentFile) && !error.length)
+                error = pageDraftStore.error
             updateCoverSnippet()
         }
         if (compileRoot.length && includes(compileRoot)) {
             compileRoot = mapped(compileRoot)
-            if (!draftStore.saveCompileRoot(overleafClient.server, projectId, compileRoot) && !error.length)
-                error = draftStore.error
+            if (!pageDraftStore.saveCompileRoot(page.draftServer, draftProjectId, compileRoot) && !error.length)
+                error = pageDraftStore.error
         }
         if (error.length)
             actionError = error
@@ -795,27 +1242,30 @@ Page {
 
     function openProjectFile(path) {
         if (offline) {
-            overleafClient.openProjectSource(projectId, path)
+            documentClient.openProjectSource(projectId, path)
             return true
         }
 
-        saveDraft()
-        if (dirty || overleafClient.sourceBusy)
+        if (localMode && currentFile.length && path !== currentFile
+                && (!baseKnown || editor.text !== editorBase(baseText)) && !saveLocalFile())
             return false
-        if (!draftStore.loadFile(overleafClient.server, projectId, path)) {
-            actionError = draftStore.error
+        saveDraft()
+        if (dirty || documentClient.sourceBusy)
+            return false
+        if (!pageDraftStore.loadFile(page.draftServer, draftProjectId, path)) {
+            actionError = pageDraftStore.error
             return false
         }
-        if (draftStore.exists) {
+        if (pageDraftStore.exists) {
             initialized = false
             currentFile = path
-            editor.text = draftStore.text
-            baseText = draftStore.baseText
-            baseKnown = draftStore.baseKnown
+            editor.text = pageDraftStore.text
+            baseText = pageDraftStore.baseText
+            baseKnown = pageDraftStore.baseKnown
             initialized = true
             showingCachedFile = true
         }
-        overleafClient.openProjectSource(projectId, path)
+        documentClient.openProjectSource(projectId, path)
         return true
     }
 
@@ -824,7 +1274,7 @@ Page {
         if (!path)
             return false
         pendingHistoryNavigation = { path: path, text: target.text || "" }
-        if (path === currentFile && !overleafClient.sourceBusy) {
+        if (path === currentFile && !documentClient.sourceBusy) {
             finishHistoryNavigation()
         } else if (!openProjectFile(path)) {
             pendingHistoryNavigation = null
@@ -848,8 +1298,8 @@ Page {
         var mapped = editor._editor.mapToItem(codePane.contentItem, rect.x, rect.y)
         codePane.contentY = Math.max(0, Math.min(codePane.contentHeight - codePane.height,
                                                 mapped.y - codePane.height / 2))
-        if (!offline && overleafClient.pdfPath.length && !overleafClient.pdfBusy
-                && !overleafClient.sourceBusy && baseKnown && editor.text === baseText
+        if (!localMode && !offline && documentClient.pdfPath.length && !documentClient.pdfBusy
+                && !documentClient.sourceBusy && baseKnown && editor.text === baseText
                 && (currentFile !== compiledSnapshotFile || editor.text === compiledSnapshotText)) {
             syncRequestFile = currentFile
             syncRequestText = editor.text
@@ -859,20 +1309,26 @@ Page {
     }
 
     function syncAllowed() {
+        if (typstProject) {
+            actionError = qsTr("SyncTeX is not available for Typst projects.")
+            return false
+        }
         if (offline) {
             actionError = qsTr("SyncTeX is not available offline.")
             return false
         }
-        if (!overleafClient.pdfPath.length || overleafClient.pdfBusy || overleafClient.sourceBusy) {
+        if (!documentClient.pdfPath.length || documentClient.pdfBusy || documentClient.sourceBusy) {
             actionError = qsTr("Compile the project and wait for the file to open before using SyncTeX.")
             return false
         }
-        if (!currentFile.length || !baseKnown || editor.text !== baseText
+        if (!currentFile.length || !baseKnown || editor.text !== editorBase(baseText)
                 || (currentFile === compiledSnapshotFile && editor.text !== compiledSnapshotText)) {
             actionError = qsTr("Save and compile local changes before using SyncTeX.")
             return false
         }
         actionError = ""
+        if (localMode && !localProjectClient.syncSourceCurrent(projectId, currentFile, editor.text))
+            return false
         syncRequestFile = currentFile
         syncRequestText = editor.text
         return true
@@ -891,11 +1347,13 @@ Page {
     }
 
     function moveToSource(position) {
-        if (!baseKnown || editor.text !== baseText
+        if (!baseKnown || editor.text !== editorBase(baseText)
                 || (currentFile === compiledSnapshotFile && editor.text !== compiledSnapshotText)) {
             actionError = qsTr("The target file has local changes. Save and compile before using SyncTeX.")
             return
         }
+        if (localMode && !localProjectClient.syncSourceCurrent(projectId, currentFile, editor.text))
+            return
         var lines = editor.text.split("\n")
         if (position.line < 1 || position.line > lines.length) {
             actionError = qsTr("The SyncTeX source line is not available in this file.")
@@ -919,9 +1377,13 @@ Page {
         if (lastFileRestored)
             return
         lastFileRestored = true
-        var lastFile = draftStore.loadLastFile(overleafClient.server, projectId)
-        if (draftStore.error.length) {
-            actionError = draftStore.error
+        if (initialFile.length) {
+            openProjectFile(initialFile)
+            return
+        }
+        var lastFile = pageDraftStore.loadLastFile(page.draftServer, draftProjectId)
+        if (pageDraftStore.error.length) {
+            actionError = pageDraftStore.error
             return
         }
         if (lastFile.length)
@@ -930,27 +1392,34 @@ Page {
             if (compileRoot.length)
                 openProjectFile(compileRoot)
             else
-                overleafClient.openMainProjectSource(projectId)
+                documentClient.openMainProjectSource(projectId)
         }
     }
 
     function initializeEditor() {
         if (started)
             return
-        started = true
-        if (typeof overleafClient.restoreProjectPdf === "function")
-            overleafClient.restoreProjectPdf(projectId)
-        if (offline) {
-            initialized = true
-            overleafClient.openMainProjectSource(projectId)
+        draftProjectId = localMode && typeof localProjects !== "undefined"
+                && typeof localProjects.projectDraftId === "function"
+                ? localProjects.projectDraftId(projectId) : projectId
+        if (!draftProjectId.length) {
+            actionError = qsTr("Could not read the local project identity.")
             return
         }
-        compileRoot = draftStore.loadCompileRoot(overleafClient.server, projectId)
-        if (draftStore.error.length)
+        started = true
+        if (typeof documentClient.restoreProjectPdf === "function")
+            documentClient.restoreProjectPdf(projectId)
+        if (offline) {
+            initialized = true
+            documentClient.openMainProjectSource(projectId)
             return
-        if (draftStore.load(overleafClient.server, projectId)) {
-            editor.text = draftStore.text
-            hasStandaloneDraft = draftStore.exists
+        }
+        compileRoot = pageDraftStore.loadCompileRoot(page.draftServer, draftProjectId)
+        if (pageDraftStore.error.length)
+            return
+        if (pageDraftStore.load(page.draftServer, draftProjectId)) {
+            editor.text = pageDraftStore.text
+            hasStandaloneDraft = pageDraftStore.exists
             initialized = true
         } else {
             return
@@ -968,6 +1437,10 @@ Page {
             aiClient.reload()
             if (deferOpen)
                 initializeEditor()
+            if (localMode && started && currentFile.length
+                    && documentClient.sourceProject !== undefined
+                    && documentClient.sourceProject !== projectId)
+                documentClient.openProjectSource(projectId, currentFile)
             activateCover()
             pdfNavigationTimer.restart()
             scheduleCoverPdfCapture()
@@ -981,12 +1454,17 @@ Page {
         }
     }
     Component.onDestruction: {
+        if (pythonWaiting && python)
+            python.invalidate()
         if (started) {
             if (typeof overleafClient.setCoverEditor === "function" && overleafClient.coverEditor === page)
                 overleafClient.setCoverEditor(null)
             saveDraft()
-            overleafClient.closeProjectPdf()
-            overleafClient.closeProjectSource()
+            if (!localMode || documentClient.sourceProject === undefined
+                    || documentClient.sourceProject === projectId) {
+                documentClient.closeProjectPdf()
+                documentClient.closeProjectSource()
+            }
         }
     }
 
@@ -1009,18 +1487,18 @@ Page {
         }
     }
     Connections {
-        target: overleafClient
+        target: documentClient
         ignoreUnknownSignals: true
         onReconnected: {
             if (!page.started)
                 return
             if (page.currentFile.length)
-                overleafClient.openProjectSource(page.projectId, page.currentFile)
+                documentClient.openProjectSource(page.projectId, page.currentFile)
             else
-                overleafClient.openMainProjectSource(page.projectId)
+                documentClient.openMainProjectSource(page.projectId)
         }
         onSourceErrorChanged: {
-            if (overleafClient.sourceError.length && !overleafClient.sourceBusy) {
+            if (documentClient.sourceError.length && !documentClient.sourceBusy) {
                 page.pendingCompileRoot = ""
                 page.pendingSyncSource = null
                 page.pendingHistoryNavigation = null
@@ -1030,7 +1508,7 @@ Page {
             ++page.coverPdfRevision
             page.coverPdfSnapshot = null
             page.coverPdfError = ""
-            if (!overleafClient.pdfPath.length) {
+            if (!documentClient.pdfPath.length) {
                 compileHintTimer.stop()
             } else {
                 page.compiledSnapshotFile = page.pendingSnapshotFile
@@ -1044,12 +1522,15 @@ Page {
             }
         }
         onSourceTextChanged: {
-            if (!page.started || !overleafClient.sourcePath.length)
+            if (!page.started || !documentClient.sourcePath.length)
+                return
+            if (page.localMode && documentClient.sourceProject !== undefined
+                    && documentClient.sourceProject !== page.projectId)
                 return
             if (page.offline) {
                 page.initialized = false
-                page.currentFile = overleafClient.sourcePath
-                editor.text = overleafClient.sourceText
+                page.currentFile = documentClient.sourcePath
+                editor.text = documentClient.sourceText
                 page.baseText = editor.text
                 page.baseKnown = true
                 page.showingCachedFile = true
@@ -1060,32 +1541,41 @@ Page {
                 coverSnippetTimer.stop()
                 page.updateCoverSnippet()
             }
-            if (!draftStore.loadFile(overleafClient.server, page.projectId, overleafClient.sourcePath))
+            if (!pageDraftStore.loadFile(page.draftServer, page.draftProjectId, documentClient.sourcePath))
                 return
             page.initialized = false
-            page.currentFile = overleafClient.sourcePath
+            page.currentFile = documentClient.sourcePath
             page.showingCachedFile = false
-            var useDraft = draftStore.exists
-                           && (!draftStore.baseKnown || draftStore.text !== draftStore.baseText)
-            editor.text = useDraft ? draftStore.text : overleafClient.sourceText
-            page.baseKnown = useDraft ? draftStore.baseKnown : true
-            page.baseText = useDraft ? draftStore.baseText : overleafClient.sourceText
-            if (editor.text === overleafClient.sourceText) {
+            var useDraft = pageDraftStore.exists
+                           && (!pageDraftStore.baseKnown || pageDraftStore.text !== page.editorBase(pageDraftStore.baseText))
+            editor.text = useDraft ? pageDraftStore.text : documentClient.sourceText
+            page.baseKnown = useDraft ? pageDraftStore.baseKnown : true
+            page.baseText = useDraft ? pageDraftStore.baseText : documentClient.sourceText
+            if (editor.text === page.editorBase(documentClient.sourceText)) {
                 page.baseKnown = true
-                page.baseText = overleafClient.sourceText
+                page.baseText = documentClient.sourceText
             }
-            page.actionError = ""
-            if (!useDraft && !draftStore.saveFileWithBase(overleafClient.server, page.projectId,
-                    page.currentFile, editor.text, editor.text, true))
-                page.actionError = draftStore.error
-            if (/\.tex$/i.test(page.currentFile) && !page.pendingSyncSource && !page.pendingHistoryNavigation) {
+            page.actionError = page.localMode && useDraft && page.baseKnown
+                               && page.baseText !== documentClient.sourceText
+                               && editor.text !== page.editorBase(documentClient.sourceText)
+                               ? qsTr("The file changed outside Abedul. Your draft was kept; review it before saving.")
+                               : ""
+            if (!useDraft && !pageDraftStore.saveFileWithBase(page.draftServer, page.draftProjectId,
+                    page.currentFile, editor.text, page.baseText, true))
+                page.actionError = pageDraftStore.error
+            if ((page.typstProject ? /\.typ$/i : /\.tex$/i).test(page.currentFile)
+                    && !page.pendingSyncSource && !page.pendingHistoryNavigation) {
                 page.compileRoot = page.currentFile
-                if (!draftStore.saveCompileRoot(overleafClient.server, page.projectId, page.compileRoot))
-                    page.actionError = draftStore.error
+                if (!pageDraftStore.saveCompileRoot(page.draftServer, page.draftProjectId, page.compileRoot))
+                    page.actionError = pageDraftStore.error
             }
-            if (!draftStore.saveLastFile(overleafClient.server, page.projectId, page.currentFile))
-                page.actionError = draftStore.error
+            if (!pageDraftStore.saveLastFile(page.draftServer, page.draftProjectId, page.currentFile))
+                page.actionError = pageDraftStore.error
             page.initialized = true
+            if (page.initialCursorPosition >= 0 && page.currentFile === page.initialFile) {
+                editor._editor.cursorPosition = Math.min(page.initialCursorPosition, editor.text.length)
+                page.initialCursorPosition = -1
+            }
             if (!page.coverHasEdits)
                 page.updateCoverSnippet()
             if (page.pendingSyncSource && page.pendingSyncSource.path === page.currentFile) {
@@ -1097,11 +1587,20 @@ Page {
                 page.finishHistoryNavigation()
         }
         onSourceSaved: {
-            if (!page.started || path !== page.currentFile || !page.pendingCompileRoot.length)
+            if (!page.started || path !== page.currentFile)
                 return
+            if (page.localMode && documentClient.sourceProject !== undefined
+                    && documentClient.sourceProject !== page.projectId)
+                return
+            if (!page.pendingCompileRoot.length) {
+                if (page.localMode)
+                    page.finishFileOperationSave(path, text)
+                return
+            }
             page.baseText = text
             page.baseKnown = true
-            if (!draftStore.saveFileWithBase(overleafClient.server, page.projectId, path, text, text, true)) {
+            if (!pageDraftStore.saveFileWithBase(page.draftServer, page.draftProjectId, path,
+                                                 page.editorBase(text), text, true)) {
                 page.dirty = true
                 page.pendingCompileRoot = ""
                 return
@@ -1109,8 +1608,8 @@ Page {
             var root = page.pendingCompileRoot
             page.pendingCompileRoot = ""
             page.pendingSnapshotFile = path
-            page.pendingSnapshotText = text
-            overleafClient.compileProjectPdf(page.projectId, root)
+            page.pendingSnapshotText = page.editorBase(text)
+            documentClient.compileProjectPdf(page.projectId, root)
         }
         onSyncError: page.actionError = message
         onSyncPdfPositions: {
@@ -1133,6 +1632,8 @@ Page {
                 return
             var position = positions[0]
             var path = page.normalizeSyncPath(position.file)
+            if (page.localMode && path.length)
+                path = path.substring(1)
             if (!path) {
                 page.actionError = qsTr("The server returned an invalid source path.")
                 return
@@ -1151,7 +1652,7 @@ Page {
     PdfGeometry {
         id: pdfGeometry
         objectName: "pdfGeometry"
-        path: overleafClient.pdfPath
+        path: documentClient.pdfPath
     }
 
     OpenCachedPdf {
@@ -1167,11 +1668,19 @@ Page {
             if (index < 0)
                 return
             var before = editor.text.substring(0, index).split("\n")
-            overleafClient.syncSourceToPdf(page.projectId, page.currentFile,
-                                          before.length, before[before.length - 1].length)
+            documentClient.syncSourceToPdf(page.projectId, page.currentFile,
+                                           before.length, before[before.length - 1].length)
         }
     }
 
+    Shortcut {
+        objectName: "pythonRunShortcut"
+        sequence: "Ctrl+P"
+        enabled: page.status === PageStatus.Active && page.initialized && editor.enabled
+                 && !page.compileInProgress && editor._editor.activeFocus && !editor._editor.inputMethodComposing
+        autoRepeat: false
+        onActivated: page.runPythonBlock()
+    }
     Shortcut {
         objectName: "editorRedoShortcut"
         sequence: "Ctrl+Y"
@@ -1342,7 +1851,7 @@ Page {
         z: Theme.ZOrderHeader
         clip: true
         contentWidth: {
-            var required = 2 * Theme.horizontalPageMargin + Theme.paddingMedium + Theme.dp(8)
+            var required = page.editorToolbarMargins
             for (var i = 0; i < editorAppBar.content.length; ++i) {
                 var item = editorAppBar.content[i]
                 if (item.visible)
@@ -1368,6 +1877,87 @@ Page {
         onClicked: page.dismissUtilityPopups()
     }
 
+    Component {
+        id: compilationLogPage
+        Page {
+            id: logPage
+            objectName: "localCompilationLogPage"
+            property string logText: ""
+            property var diagnostics: []
+            allowedOrientations: Orientation.All
+            AppBar {
+                id: logAppBar
+                objectName: "localLogAppBar"
+                headerText: qsTr("Compilation log")
+                AppBarSpacer { fixedWidth: 0 }
+                AppBarButton {
+                    objectName: "copyCompilationLog"
+                    context: qsTr("Copy")
+                    Accessible.name: qsTr("Copy")
+                    icon.source: "image://theme/icon-splus-copy"
+                    enabled: logPage.logText.length > 0
+                    onClicked: {
+                        clipboardText.selectAll()
+                        clipboardText.copy()
+                        clipboardText.deselect()
+                    }
+                }
+            }
+            TextEdit {
+                id: clipboardText
+                visible: false
+                readOnly: true
+                text: logPage.logText
+                textFormat: TextEdit.PlainText
+            }
+            SilicaFlickable {
+                objectName: "localLogFlickable"
+                anchors.top: logAppBar.bottom
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                contentHeight: logContent.height + 2 * Theme.paddingLarge
+                Column {
+                    id: logContent
+                    y: Theme.paddingLarge
+                    width: parent.width
+                    Repeater {
+                        model: logPage.diagnostics
+                        BackgroundItem {
+                            objectName: "typstDiagnostic"
+                            width: logContent.width
+                            height: diagnosticLabel.height + 2 * Theme.paddingMedium
+                            onClicked: {
+                                if (page.openCompileDiagnostic(modelData))
+                                    pageStack.pop(page)
+                            }
+                            Label {
+                                id: diagnosticLabel
+                                x: Theme.horizontalPageMargin
+                                y: Theme.paddingMedium
+                                width: parent.width - 2 * x
+                                wrapMode: Text.Wrap
+                                textFormat: Text.PlainText
+                                color: Theme.highlightColor
+                                text: modelData.message
+                            }
+                        }
+                    }
+                    Label {
+                        id: logLabel
+                        objectName: "localLogText"
+                        x: Theme.horizontalPageMargin
+                        width: parent.width - 2 * x
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                        text: logPage.logText
+                    }
+                }
+                VerticalScrollDecorator {}
+            }
+        }
+    }
+
     AppBar {
         id: editorAppBar
         objectName: "editorAppBar"
@@ -1377,34 +1967,49 @@ Page {
         maximumHeaderWidth: Theme.dp(360)
 
         AppBarButton {
+            id: compileAction
             objectName: "saveAndCompile"
             text: qsTr("Compile")
             context: qsTr("Compile")
             icon.source: "image://theme/icon-m-play"
             layoutDirection: Qt.LeftToRight
-            visible: !page.editorActionsInMore
-            enabled: !page.offline && !overleafClient.sourceBusy && !overleafClient.pdfBusy
+            visible: page.editorActionOnToolbar(objectName)
+            enabled: !page.offline && !documentClient.sourceBusy && !documentClient.pdfBusy
             onClicked: page.saveAndCompile()
         }
         AppBarButton {
+            id: compilationLogAction
+            objectName: "editorCompilationLog"
+            context: qsTr("Compilation log")
+            icon.source: "image://theme/icon-m-file-note"
+            visible: page.localMode && page.editorActionOnToolbar(objectName)
+            enabled: page.localCompilationLogAvailable
+            onClicked: page.openCompilationLog()
+        }
+        AppBarButton {
+            id: filesAction
             objectName: "editorProjectFiles"
-            text: qsTr("Files")
+            text: page.compactToolbarLabels ? "" : qsTr("Files")
             context: qsTr("Files")
+            Accessible.name: qsTr("Files")
             icon.source: "image://theme/icon-m-file-folder"
             layoutDirection: Qt.LeftToRight
-            onClicked: pageStack.push(Qt.resolvedUrl("ProjectFilesPage.qml"), {
+            onClicked: pageStack.push(Qt.resolvedUrl(page.localMode
+                                                     ? "LocalProjectFilesPage.qml" : "ProjectFilesPage.qml"), {
                 "projectId": page.projectId,
                 "projectName": page.projectName,
                 "editorPage": page
             })
         }
         AppBarButton {
+            id: moreAction
             objectName: "editorMoreActions"
-            text: qsTr("More")
+            text: page.compactToolbarLabels ? "" : qsTr("More")
             context: qsTr("More")
+            Accessible.name: qsTr("More")
             icon.source: "image://theme/icon-m-menu"
             layoutDirection: Qt.LeftToRight
-            visible: page.editorActionsInMore
+            visible: page.editorToolbarLayout.hasHidden || page.editorToolbarLayout.overflow.length > 0
             onClicked: moreActionsPopup.open()
 
             PopupMenu {
@@ -1415,14 +2020,45 @@ Page {
                 headerText: qsTr("More")
 
                 PopupMenuItem {
+                    objectName: "moreInsertDoi"
+                    text: qsTr("Insert from DOI…")
+                    visible: page.bibliographyFile && page.editorActionInMore("editorDoi")
+                    enabled: page.initialized && editor.enabled
+                    onClicked: page.openDoiDialog()
+                }
+                PopupMenuItem {
+                    objectName: "moreSaveAndCompile"
+                    text: qsTr("Compile")
+                    visible: page.editorActionInMore("saveAndCompile")
+                    enabled: !page.offline && !documentClient.sourceBusy && !documentClient.pdfBusy
+                    onClicked: page.saveAndCompile()
+                }
+                PopupMenuItem {
+                    objectName: "moreCompilationLog"
+                    text: qsTr("Compilation log")
+                    visible: page.localMode && page.editorActionInMore("editorCompilationLog")
+                    enabled: page.localCompilationLogAvailable
+                    onClicked: page.openCompilationLog()
+                }
+                PopupMenuItem {
                     objectName: "moreDownloadProjectArchive"
                     text: qsTr("Download saved project ZIP")
+                    visible: !page.localMode && page.editorActionInMore("downloadProjectArchive")
                     enabled: !page.offline && !overleafClient.archiveBusy
                     onClicked: overleafClient.downloadProjectArchive(page.projectId)
+                }
+
+                PopupMenuItem {
+                    objectName: "moreOpenCachedPdf"
+                    text: qsTr("Open PDF in another app")
+                    visible: !page.localMode && page.editorActionInMore("openCachedPdf")
+                    enabled: documentClient.pdfPath.length > 0 && !documentClient.pdfBusy
+                    onClicked: externalPdf.open()
                 }
                 PopupMenuItem {
                     objectName: "moreEditorSearch"
                     text: qsTr("Find and replace")
+                    visible: page.editorActionInMore("editorSearch")
                     onClicked: {
                         page.searchVisible = true
                         searchInput.forceActiveFocus()
@@ -1431,7 +2067,7 @@ Page {
                 PopupMenuItem {
                     objectName: "moreProjectChat"
                     text: qsTr("Chat")
-                    visible: !page.offline
+                    visible: !page.localMode && !page.offline && page.editorActionInMore("projectChat")
                     onClicked: pageStack.push(Qt.resolvedUrl("ProjectCollaborationPage.qml"), {
                         "projectId": page.projectId, "mode": "chat"
                     })
@@ -1439,7 +2075,7 @@ Page {
                 PopupMenuItem {
                     objectName: "moreProjectHistory"
                     text: qsTr("History")
-                    visible: !page.offline
+                    visible: !page.localMode && !page.offline && page.editorActionInMore("projectHistory")
                     onClicked: pageStack.push(Qt.resolvedUrl("ProjectCollaborationPage.qml"), {
                         "projectId": page.projectId, "mode": "history", "editorPage": page
                     })
@@ -1447,7 +2083,7 @@ Page {
                 PopupMenuItem {
                     objectName: "moreProjectSharing"
                     text: qsTr("Access")
-                    visible: !page.offline
+                    visible: !page.localMode && !page.offline && page.editorActionInMore("projectSharing")
                     onClicked: pageStack.push(Qt.resolvedUrl("ProjectCollaborationPage.qml"), {
                         "projectId": page.projectId, "mode": "share"
                     })
@@ -1455,26 +2091,49 @@ Page {
                 PopupMenuItem {
                     objectName: "moreProjectComments"
                     text: qsTr("Comments")
-                    visible: !page.offline
+                    visible: !page.localMode && !page.offline && page.editorActionInMore("projectComments")
                     enabled: overleafClient.commentsAvailable
                     onClicked: pageStack.push(Qt.resolvedUrl("ProjectCollaborationPage.qml"), {
                         "projectId": page.projectId, "mode": "comments"
                     })
                 }
                 PopupMenuItem {
+                    objectName: "moreEditorReverso"
+                    text: qsTr("Reverso")
+                    visible: page.editorActionInMore("editorReverso")
+                    enabled: page.status === PageStatus.Active
+                    onClicked: page.openReverso()
+                }
+                PopupMenuItem {
+                    objectName: "moreEditorWolframAlpha"
+                    text: qsTr("WolframAlpha")
+                    visible: page.editorActionInMore("editorWolframAlpha")
+                    enabled: page.status === PageStatus.Active
+                    onClicked: page.openWolframInput()
+                }
+                PopupMenuItem {
+                    objectName: "moreEditorSciHub"
+                    text: qsTr("Sci-Hub")
+                    visible: page.editorActionInMore("editorSciHub")
+                    enabled: page.status === PageStatus.Active
+                    onClicked: page.openSciHub()
+                }
+                PopupMenuItem {
                     objectName: "moreAiAssistant"
                     text: qsTr("Generate with AI")
-                    visible: page.aiEnabled
+                    visible: page.aiEnabled && page.editorActionInMore("editorAiAssistant")
                     onClicked: page.openAiGenerator()
                 }
                 PopupMenuItem {
                     objectName: "moreKeyboardShortcuts"
                     text: qsTr("Keyboard shortcuts")
+                    visible: page.editorActionInMore("editorKeyboardShortcuts")
                     onClicked: moreShortcutsPopup.open()
                 }
                 PopupMenuItem {
                     objectName: "moreEditorSettings"
                     text: qsTr("Settings")
+                    visible: page.editorActionInMore("editorSettings")
                     onClicked: pageStack.push(Qt.resolvedUrl("SettingsPage.qml"))
                 }
             }
@@ -1510,74 +2169,91 @@ Page {
             objectName: "editorRightActionsSpacer"
         }
         AppBarButton {
+            id: archiveAction
             objectName: "downloadProjectArchive"
+            preferredWidth: Theme.dp(72)
             context: qsTr("Download saved project ZIP")
             icon.source: "image://theme/icon-splus-downloads"
-            visible: !page.editorActionsInMore
+            visible: !page.localMode && page.editorActionOnToolbar(objectName)
             enabled: !page.offline && !overleafClient.archiveBusy
             onClicked: overleafClient.downloadProjectArchive(page.projectId)
         }
         AppBarButton {
+            id: externalPdfAction
             objectName: "openCachedPdf"
+            preferredWidth: Theme.dp(72)
             context: qsTr("Open PDF in another app")
             icon.source: "image://theme/icon-m-file-pdf"
-            visible: !page.editorActionsInMore
-            enabled: overleafClient.pdfPath.length > 0 && !overleafClient.pdfBusy
+            visible: !page.localMode && page.editorActionOnToolbar(objectName)
+            enabled: documentClient.pdfPath.length > 0 && !documentClient.pdfBusy
             onClicked: externalPdf.open()
         }
         AppBarButton {
+            id: searchAction
             objectName: "editorSearch"
+            preferredWidth: Theme.dp(72)
             context: qsTr("Find and replace")
             icon.source: "image://theme/icon-m-search"
-            visible: !page.editorActionsInMore
+            visible: page.editorActionOnToolbar(objectName)
             onClicked: {
                 page.searchVisible = true
                 searchInput.forceActiveFocus()
             }
         }
         AppBarButton {
+            id: chatAction
             objectName: "projectChat"
+            preferredWidth: Theme.dp(72)
             context: qsTr("Chat")
             icon.source: "image://theme/icon-m-chat"
             layoutDirection: Qt.LeftToRight
-            visible: !page.offline && !page.editorActionsInMore
+            visible: !page.localMode && !page.offline && page.editorActionOnToolbar(objectName)
             onClicked: pageStack.push(Qt.resolvedUrl("ProjectCollaborationPage.qml"), {
                 "projectId": page.projectId, "mode": "chat"
             })
         }
         AppBarButton {
+            id: historyAction
             objectName: "projectHistory"
+            preferredWidth: Theme.dp(72)
             context: qsTr("History")
             icon.source: "image://theme/icon-m-clock"
             layoutDirection: Qt.LeftToRight
-            visible: !page.offline && !page.editorActionsInMore
+            visible: !page.localMode && !page.offline && page.editorActionOnToolbar(objectName)
             onClicked: pageStack.push(Qt.resolvedUrl("ProjectCollaborationPage.qml"), {
                 "projectId": page.projectId, "mode": "history", "editorPage": page
             })
         }
         AppBarButton {
+            id: sharingAction
             objectName: "projectSharing"
+            preferredWidth: Theme.dp(72)
             context: qsTr("Access")
             icon.source: "image://theme/icon-m-share"
             layoutDirection: Qt.LeftToRight
-            visible: !page.offline && !page.editorActionsInMore
+            visible: !page.localMode && !page.offline && page.editorActionOnToolbar(objectName)
             onClicked: pageStack.push(Qt.resolvedUrl("ProjectCollaborationPage.qml"), {
                 "projectId": page.projectId, "mode": "share"
             })
         }
         AppBarButton {
+            id: commentsAction
             objectName: "projectComments"
+            preferredWidth: Theme.dp(72)
             context: overleafClient.commentsAvailable ? qsTr("Comments") : qsTr("Comments unavailable")
             icon.source: Qt.resolvedUrl("../icons/comments.png")
             layoutDirection: Qt.LeftToRight
-            visible: !page.offline && !page.editorActionsInMore
+            visible: !page.localMode && !page.offline && page.editorActionOnToolbar(objectName)
             enabled: overleafClient.commentsAvailable
             onClicked: pageStack.push(Qt.resolvedUrl("ProjectCollaborationPage.qml"), {
                 "projectId": page.projectId, "mode": "comments"
             })
         }
         AppBarButton {
+            id: reversoAction
             objectName: "editorReverso"
+            preferredWidth: Theme.dp(72)
+            visible: page.editorActionOnToolbar(objectName)
             Image {
                 objectName: "editorReversoIcon"
                 anchors.centerIn: parent
@@ -1592,7 +2268,28 @@ Page {
             onClicked: page.openReverso()
         }
         AppBarButton {
+            id: doiAction
+            objectName: "editorDoi"
+            preferredWidth: Theme.dp(72)
+            context: qsTr("BibTeX from DOI")
+            Accessible.name: context
+            visible: page.bibliographyFile && page.editorActionOnToolbar(objectName)
+            enabled: page.initialized && editor.enabled
+            BibtexIcon {
+                objectName: "editorDoiIcon"
+                anchors.centerIn: parent
+                width: Theme.dp(64)
+                height: Theme.dp(32)
+                color: doiAction.down || doiAction.highlighted || doiAction._highlightedByAppBar
+                       ? doiAction.highlightColor : doiAction.color
+                opacity: doiAction.enabled ? 1 : Theme.opacityLow
+            }
+            onClicked: page.openDoiDialog()
+        }
+        AppBarButton {
+            id: wolframAction
             objectName: "editorWolframAlpha"
+            visible: page.editorActionOnToolbar(objectName)
             context: qsTr("WolframAlpha")
             preferredWidth: Theme.dp(72)
             Image {
@@ -1609,7 +2306,10 @@ Page {
             onClicked: page.openWolframInput()
         }
         AppBarButton {
+            id: sciHubAction
             objectName: "editorSciHub"
+            preferredWidth: Theme.dp(72)
+            visible: page.editorActionOnToolbar(objectName)
             context: qsTr("Sci-Hub")
             Image {
                 objectName: "editorSciHubIcon"
@@ -1622,29 +2322,25 @@ Page {
                 opacity: parent.enabled ? 1 : Theme.opacityLow
             }
             enabled: page.status === PageStatus.Active
-            onClicked: {
-                page.closeWolframResult()
-                page.closeWolframInput()
-                reversoPopup.close()
-                aiGeneratorPopup.close()
-                page.clearAiCompletion()
-                sciHubPopup.visible = true
-                sciHubInput.forceActiveFocus()
-            }
+            onClicked: page.openSciHub()
         }
         AppBarButton {
+            id: aiAction
             objectName: "editorAiAssistant"
+            preferredWidth: Theme.dp(72)
             context: qsTr("Generate with AI")
             icon.source: Qt.resolvedUrl("../icons/ai.png")
             layoutDirection: Qt.LeftToRight
-            visible: page.aiEnabled && !page.editorActionsInMore
+            visible: page.aiEnabled && page.editorActionOnToolbar(objectName)
             onClicked: page.openAiGenerator()
         }
         AppBarButton {
+            id: shortcutsAction
             objectName: "editorKeyboardShortcuts"
+            preferredWidth: Theme.dp(72)
             context: qsTr("Keyboard shortcuts")
             icon.source: "image://theme/icon-m-keyboard"
-            visible: !page.editorActionsInMore
+            visible: page.editorActionOnToolbar(objectName)
             onClicked: shortcutsPopup.open()
 
             PopupMenu {
@@ -1675,10 +2371,12 @@ Page {
             }
         }
         AppBarButton {
+            id: settingsAction
             objectName: "editorSettings"
+            preferredWidth: Theme.dp(72)
             context: qsTr("Settings")
             icon.source: "image://theme/icon-splus-setting"
-            visible: !page.editorActionsInMore
+            visible: page.editorActionOnToolbar(objectName)
             onClicked: pageStack.push(Qt.resolvedUrl("SettingsPage.qml"))
         }
     }
@@ -1948,7 +2646,7 @@ Page {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
-            property bool sideBySide: page.wideTablet
+            property bool sideBySide: overleafClient.twoPaneLayout && page.width > page.height
             onSideBySideChanged: pdfNavigationTimer.restart()
 
             MouseArea {
@@ -1975,7 +2673,7 @@ Page {
                         wrapMode: Text.Wrap
                         color: Theme.secondaryColor
                         visible: page.showingCachedFile
-                        text: overleafClient.sourceBusy ? qsTr("Showing a local copy while updating…")
+                        text: documentClient.sourceBusy ? qsTr("Showing a local copy while updating…")
                                                        : qsTr("Showing a local copy; it may be out of date.")
                     }
                     Label {
@@ -1983,8 +2681,9 @@ Page {
                         x: Theme.horizontalPageMargin
                         width: parent.width - 2 * x
                         wrapMode: Text.Wrap
-                        visible: page.currentFile.length > 0 && (!page.baseKnown || editor.text !== page.baseText)
-                        text: qsTr("Local changes to %1 are not saved to Overleaf.").arg(page.currentFile)
+                        visible: page.currentFile.length > 0 && (!page.baseKnown || editor.text !== page.editorBase(page.baseText))
+                        text: page.localMode ? qsTr("Changes to %1 are not saved to the file.").arg(page.currentFile)
+                                             : qsTr("Local changes to %1 are not saved to Overleaf.").arg(page.currentFile)
                     }
                     Label {
                         objectName: "editorError"
@@ -1993,19 +2692,42 @@ Page {
                         wrapMode: Text.Wrap
                         textFormat: Text.PlainText
                         color: Theme.errorColor
-                        visible: draftStore.error.length > 0 || overleafClient.sourceError.length > 0
+                        visible: pageDraftStore.error.length > 0 || documentClient.sourceError.length > 0
                                  || (page.offline && overleafClient.error && overleafClient.error.length > 0)
                                  || page.actionError.length > 0 || externalPdf.error.length > 0
+                                 || (page.typstProject && page.localCompiler
+                                     && page.localCompiler.projectName === page.projectId
+                                     && page.localCompiler.error.length > 0)
                                  || (page.aiEnabled && page.aiClientOtherError.length > 0)
                                  || (overleafClient.archiveProject === page.projectId
                                      && overleafClient.archiveError.length > 0)
-                        text: draftStore.error.length ? draftStore.error
-                              : overleafClient.sourceError.length ? overleafClient.sourceError
+                        text: pageDraftStore.error.length ? pageDraftStore.error
+                              : documentClient.sourceError.length ? documentClient.sourceError
                               : page.offline && overleafClient.error && overleafClient.error.length ? overleafClient.error
                               : page.actionError.length ? page.actionError
                               : page.aiEnabled && page.aiClientOtherError.length ? page.aiClientOtherError
                               : externalPdf.error.length ? externalPdf.error
+                              : page.typstProject && page.localCompiler
+                                && page.localCompiler.projectName === page.projectId
+                                && page.localCompiler.error.length ? page.localCompiler.error
                               : overleafClient.archiveProject === page.projectId ? overleafClient.archiveError : ""
+                    }
+                    Button {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        visible: page.typstProject && page.localCompilationLogAvailable
+                                 && page.localCompiler.error.length > 0
+                        text: qsTr("Compilation log")
+                        onClicked: page.openCompilationLog()
+                    }
+                    Label {
+                        objectName: "doiNotice"
+                        x: Theme.horizontalPageMargin
+                        width: parent.width - 2 * x
+                        visible: page.doiNotice.length > 0
+                        text: page.doiNotice
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        color: Theme.secondaryColor
                     }
                     Label {
                         objectName: "archiveStatus"
@@ -2020,7 +2742,7 @@ Page {
                     }
                     Button {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        visible: page.dirty && draftStore.error.length > 0
+                        visible: page.dirty && pageDraftStore.error.length > 0
                         text: qsTr("Retry saving")
                         onClicked: page.saveDraft()
                     }
@@ -2028,15 +2750,18 @@ Page {
                         id: editor
                         objectName: "draftEditor"
                         width: parent.width
-                        enabled: page.initialized && !overleafClient.sourceBusy
-                        label: page.currentFile.length ? page.currentFile : qsTr("LaTeX draft")
-                        placeholderText: qsTr("Write LaTeX here")
+                        enabled: page.initialized && !documentClient.sourceBusy
+                        label: page.currentFile.length ? page.currentFile : page.typstProject ? qsTr("Typst draft") : qsTr("LaTeX draft")
+                        placeholderText: page.typstProject ? qsTr("Write Typst here") : qsTr("Write LaTeX here")
                         font.family: "monospace"
                         font.pixelSize: Math.round(Theme.fontSizeMedium * overleafClient.editorFontScale / 100)
                         color: Theme.colorScheme === Theme.LightOnDark ? "#dedede" : "#262626"
                         Binding { target: editor._editor; property: "persistentSelection"; value: true }
                         Binding { target: editor._editor; property: "readOnly"; value: page.offline }
                         onTextChanged: {
+                            page.doiNotice = ""
+                            if (page.pythonFormatting)
+                                return
                             page.closeWolframResult()
                             if (reversoPopup.showing && reversoPopup.reverseDirection)
                                 reversoPopup.close()
@@ -2058,12 +2783,15 @@ Page {
                             clip: true
                             visible: editor._editor.activeFocus && (!!page.latexSuggestion || page.aiSuggestion.length > 0)
                                      && !page.aiCompletionOriginal.length
-                                     && (editor._editor.cursorPosition === editor._editor.length
+                                     && (page.latexSuggestion && page.latexSuggestion.doi
+                                         || editor._editor.cursorPosition === editor._editor.length
                                          || editor._editor.text.charAt(editor._editor.cursorPosition) === "\n")
                             text: page.latexSuggestion
                                   ? page.latexSuggestion.display
-                                    + (page.completionTabHintActive ? "  <- " + qsTr("Press Tab to accept") : "")
+                                    + (page.completionTabHintActive && page.completionAvailable
+                                       ? "  <- " + qsTr("Press Tab to accept") : "")
                                   : page.aiSuggestion
+                            textFormat: Text.PlainText
                             font: editor._editor.font
                             color: editor.color
                             opacity: 0.65
@@ -2093,6 +2821,7 @@ Page {
                             border.color: editor.color
                             radius: Theme.paddingLarge
                             visible: !page.wolframVisible && editor._editor.activeFocus
+                                     && (!page.latexSuggestion || !page.latexSuggestion.doi)
                                      && (page.aiCompletionError.length > 0 || !!page.latexSuggestion || page.aiSuggestion.length > 0)
                                      && (page.aiCompletionError.length > 0 || !completionHint.visible)
                             Text {
@@ -2105,7 +2834,8 @@ Page {
                                 text: page.aiCompletionError.length ? page.aiCompletionError
                                       : page.latexSuggestion
                                       ? page.latexSuggestion.display
-                                        + (page.completionTabHintActive ? "  <- " + qsTr("Press Tab to accept") : "")
+                                        + (page.completionTabHintActive && page.completionAvailable
+                                           ? "  <- " + qsTr("Press Tab to accept") : "")
                                       : page.aiCompletionOriginal.length
                                         ? qsTr("Replace:") + " " + page.aiCompletionOriginal
                                           + "\n" + qsTr("With:") + " " + page.aiSuggestion
@@ -2118,10 +2848,15 @@ Page {
                             id: completionKeys
                             objectName: "latexCompletionKeyFilter"
                             target: editor._editor
-                            enabled: (!!page.latexSuggestion
-                                     && (page.latexSuggestion.snippet || page.latexCompletion.length > 0))
-                                     || page.aiSuggestion.length > 0
+                            enabled: !editor._editor.readOnly && ((!!page.latexSuggestion
+                                     && (page.latexSuggestion.doi ? page.latexSuggestion.ready
+                                         : page.latexSuggestion.snippet || page.latexCompletion.length > 0))
+                                     || page.aiSuggestion.length > 0)
                             onAccepted: {
+                                if (page.latexSuggestion && page.latexSuggestion.doi) {
+                                    page.acceptDoiCompletion()
+                                    return
+                                }
                                 if (!page.latexSuggestion && page.aiSuggestion.length) {
                                     var aiText = page.aiSuggestion
                                     var aiStart = page.aiCompletionStart
@@ -2139,12 +2874,27 @@ Page {
                                 }
                                 var text = page.latexCompletion
                                 var position = editor._editor.cursorPosition
+                                if (page.latexSuggestion.pythonSnippet) {
+                                    var pythonSuggestion = page.latexSuggestion
+                                    var pythonStart = position - pythonSuggestion.prefixLength
+                                    if (completionKeys.replace(pythonStart, position, pythonSuggestion.text))
+                                        editor._editor.cursorPosition = pythonStart + pythonSuggestion.cursorOffset
+                                    else
+                                        page.actionError = qsTr("Could not insert the Python completion.")
+                                    return
+                                }
+                                if (/\.py$/i.test(page.currentFile)) {
+                                    editor._editor.insert(position, text)
+                                    editor._editor.cursorPosition = position + text.length
+                                    return
+                                }
                                 if (page.latexSuggestion.snippet) {
                                     var suggestion = page.latexSuggestion
                                     var lineStart = editor._editor.text.lastIndexOf("\n", position - 1) + 1
                                     var start = position - suggestion.prefixLength
                                     var indent = editor._editor.text.substring(lineStart, start)
                                     var opening = "\\begin{" + suggestion.environment + "}"
+                                            + (suggestion.environmentOptions || "")
                                             + (suggestion.environment === "tabular" ? "{c}" : "")
                                             + "\n" + indent + "    "
                                     if (completionKeys.replace(start, position,
@@ -2415,7 +3165,7 @@ Page {
                         color: Theme.secondaryColor
                         font.pixelSize: Theme.fontSizeSmall
                         text: qsTr("Pull down from the top or press Ctrl+S to save and compile again.")
-                        opacity: compileHintTimer.running && overleafClient.pdfPath.length ? 1 : 0
+                        opacity: compileHintTimer.running && documentClient.pdfPath.length ? 1 : 0
                         visible: opacity > 0
                         Behavior on opacity { NumberAnimation { duration: 250 } }
                     }
@@ -2423,9 +3173,10 @@ Page {
                         x: Theme.horizontalPageMargin
                         width: parent.width - 2 * x
                         wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
                         color: Theme.errorColor
-                        visible: overleafClient.pdfError.length > 0
-                        text: overleafClient.pdfError
+                        visible: !page.pythonResultVisible && documentClient.pdfError.length > 0
+                        text: documentClient.pdfError
                     }
                 }
                 MouseArea {
@@ -2439,12 +3190,13 @@ Page {
                         objectName: "pdfLoader"
                         anchors.fill: parent
                         anchors.topMargin: pdfHeader.height
-                        active: overleafClient.pdfPath.length > 0
+                        active: documentClient.pdfPath.length > 0
+                        visible: !page.pythonResultVisible
                         clip: true
                         sourceComponent: SyncPdfView {
                             objectName: "pdfPreview"
                             documentProvider: pdfDocument
-                            pdfPath: overleafClient.pdfPath
+                            pdfPath: documentClient.pdfPath
                             fitToPage: true
                             geometry: pdfGeometry
                             onContentXChanged: page.scheduleCoverPdfCapture()
@@ -2459,7 +3211,7 @@ Page {
                             onSyncFailure: page.actionError = message
                             onSyncToSource: {
                                 if (page.syncAllowed())
-                                    overleafClient.syncPdfToSource(page.projectId, pageNumber, h, v)
+                                    documentClient.syncPdfToSource(page.projectId, pageNumber, h, v)
                             }
                             PdfDocument { id: pdfDocument }
                         }
@@ -2468,7 +3220,7 @@ Page {
                         objectName: "pdfZoomWheel"
                         anchors.fill: parent
                         z: 2
-                        enabled: !!pdfLoader.item
+                        enabled: !!pdfLoader.item && !page.pythonResultVisible
                         flickable: page.wheelTarget === "editor" ? codePane
                                    : pdfLoader.item ? pdfLoader.item.wheelFlickable : null
                         controlWheelZoom: true
@@ -2487,36 +3239,19 @@ Page {
                     objectName: "pdfCompileButton"
                     anchors.centerIn: parent
                     text: qsTr("Save and compile")
-                    enabled: !page.offline && !overleafClient.sourceBusy && !overleafClient.pdfBusy
-                    visible: overleafClient.pdfPath.length === 0 && !page.compileInProgress
-                             && !page.editorActionsInMore
+                    enabled: !page.offline && !documentClient.sourceBusy && !documentClient.pdfBusy
+                    visible: documentClient.pdfPath.length === 0 && !page.compileInProgress
+                             && page.wideTablet && !page.pythonResultVisible
                     onClicked: page.saveAndCompile()
                 }
-                Rectangle {
+                CompileProgress {
                     objectName: "compileProgress"
-                    anchors.centerIn: parent
-                    width: Math.min(parent.width - 2 * Theme.horizontalPageMargin,
-                                    progressContents.implicitWidth + 4 * Theme.paddingLarge)
-                    height: progressContents.implicitHeight + 4 * Theme.paddingLarge
-                    radius: Theme.paddingMedium
+                    source: page.localMode ? page.localCompiler : null
+                    projectId: page.projectId
+                    typstPackages: page.typstProject
+                    compiling: documentClient.pdfBusy
+                    saving: page.compileInProgress && !documentClient.pdfBusy
                     color: page.editorBackground
-                    visible: page.compileInProgress
-                    Column {
-                        id: progressContents
-                        anchors.centerIn: parent
-                        spacing: Theme.paddingMedium
-                        BusyIndicator {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            size: BusyIndicatorSize.Large
-                            running: page.compileInProgress
-                        }
-                        Label {
-                            objectName: "compileProgressLabel"
-                            text: overleafClient.pdfBusy ? qsTr("Compiling…") : qsTr("Saving…")
-                            color: Theme.highlightColor
-                            horizontalAlignment: Text.AlignHCenter
-                        }
-                    }
                 }
                 Label {
                     id: pdfLoadError
@@ -2524,9 +3259,81 @@ Page {
                     width: parent.width - 2 * Theme.horizontalPageMargin
                     wrapMode: Text.Wrap
                     color: Theme.errorColor
-                    visible: pdfLoader.item !== null && pdfLoader.item.status === PdfDocument.Error
+                    visible: !page.pythonResultVisible && pdfLoader.item !== null && pdfLoader.item.status === PdfDocument.Error
                     text: qsTr("Unable to display the PDF.")
                 }
+                SilicaFlickable {
+                    objectName: "pythonResult"
+                    anchors.fill: parent
+                    anchors.topMargin: pdfHeader.height
+                    visible: page.pythonResultVisible
+                    clip: true
+                        contentHeight: pythonResultColumn.implicitHeight + 2 * Theme.horizontalPageMargin
+                        Column {
+                            id: pythonResultColumn
+                        x: Theme.horizontalPageMargin
+                        y: Theme.horizontalPageMargin
+                        width: parent.width - 2 * x
+                            spacing: Theme.paddingMedium
+                            Label {
+                                id: pythonResultLabel
+                                width: parent.width
+                                wrapMode: Text.Wrap
+                                textFormat: Text.PlainText
+                                text: page.pythonResultText
+                            }
+                            Repeater {
+                                model: page.pythonResultPlots
+                                delegate: Image {
+                                    objectName: "pythonResultPlot"
+                                    width: pythonResultColumn.width
+                                    height: sourceSize.width > 0
+                                            ? width * sourceSize.height / sourceSize.width : 0
+                                    source: modelData
+                                    fillMode: Image.PreserveAspectFit
+                                    asynchronous: true
+                                    cache: false
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        onClicked: page.pythonFullScreenSource = parent.source
+                                    }
+                                }
+                            }
+                    }
+                    VerticalScrollDecorator {}
+                }
+                    Rectangle {
+                        objectName: "pythonPlotFullscreen"
+                        anchors.fill: parent
+                        z: 20
+                        visible: page.pythonFullScreenSource.length > 0
+                        color: "#e6000000"
+                        clip: true
+                        Image {
+                            id: pythonFullScreenImage
+                            objectName: "pythonFullscreenImage"
+                            anchors.fill: parent
+                            source: page.pythonFullScreenSource
+                            fillMode: Image.PreserveAspectFit
+                            asynchronous: true
+                            cache: false
+                            onSourceChanged: scale = 1
+                        }
+                        PinchArea {
+                            anchors.fill: parent
+                            pinch.target: pythonFullScreenImage
+                            pinch.minimumScale: 1
+                            pinch.maximumScale: 5
+                        }
+                        IconButton {
+                            objectName: "closePythonFullscreen"
+                            anchors.top: parent.top
+                            anchors.right: parent.right
+                            z: 1
+                            icon.source: "image://theme/icon-m-close"
+                            onClicked: page.pythonFullScreenSource = ""
+                        }
+                    }
                 }
             }
     }

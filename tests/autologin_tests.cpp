@@ -16,11 +16,13 @@
 #include <QQuickView>
 #include <QQuickWindow>
 #include <QQuickRenderControl>
+#include <QQuickTextDocument>
 #include <QWheelEvent>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QNetworkProxy>
 #include <QTranslator>
+#include <QClipboard>
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTextLayout>
@@ -33,8 +35,23 @@
 #include "openrouterclient.h"
 #include "wolframalphaclient.h"
 #include "reversoclient.h"
+#include "doiclient.h"
 #include "compileoutput.h"
 #include "projectcollaboration.h"
+#include "localprojects.h"
+#include "localprojectclient.h"
+#include "tinytexclient.h"
+
+static QQuickItem *findVisualItem(QQuickItem *parent, const QString &name)
+{
+    if (parent->objectName() == name)
+        return parent;
+    for (QQuickItem *child : parent->childItems()) {
+        if (QQuickItem *result = findVisualItem(child, name))
+            return result;
+    }
+    return nullptr;
+}
 
 class SingleImageProvider : public QQuickImageProvider
 {
@@ -51,6 +68,22 @@ public:
         return image;
     }
     int requests = 0;
+};
+
+class FakePythonClient : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(bool busy MEMBER busy)
+public:
+    bool busy = false;
+    QString source;
+    int runs = 0;
+    int invalidations = 0;
+    Q_INVOKABLE void run(const QString &text) { source = text; ++runs; }
+    Q_INVOKABLE void invalidate() { ++invalidations; }
+signals:
+    void finished(const QString &standardOutput, const QString &standardError,
+                  const QString &error, const QStringList &plots, bool executed);
 };
 
 class FakeCollaboration : public QObject
@@ -102,6 +135,11 @@ class FakeProjectClient : public QObject
     Q_PROPERTY(QObject *coverEditor MEMBER coverEditor)
     Q_PROPERTY(bool projectsCached MEMBER projectsCached)
     Q_PROPERTY(bool offline MEMBER offline)
+    Q_PROPERTY(QString userId MEMBER userId)
+    Q_PROPERTY(bool archiveBusy MEMBER archiveBusy NOTIFY archiveBusyChanged)
+    Q_PROPERTY(QString archiveError MEMBER archiveError NOTIFY archiveStatusChanged)
+    Q_PROPERTY(bool localUploadBusy MEMBER localUploadBusy NOTIFY localUploadStatusChanged)
+    Q_PROPERTY(QString localUploadError MEMBER localUploadError NOTIFY localUploadStatusChanged)
 public:
     bool coverShowsProjects = true;
     bool authenticated = true;
@@ -111,6 +149,15 @@ public:
     QObject *coverEditor = nullptr;
     bool projectsCached = false;
     bool offline = false;
+    QString userId = QStringLiteral("user");
+    bool archiveBusy = false;
+    QString archiveError;
+    bool localUploadBusy = false;
+    QString localUploadError;
+    QString localArchiveProject;
+    bool localArchiveOverwrite = false;
+    QString localUploadProject;
+    QVariantList localUploadEntries;
     QString createdName;
     QString actionProject;
     QString actionName;
@@ -119,6 +166,21 @@ public:
     Q_INVOKABLE void changeProjectTrash(const QString &project, const QString &action)
     { actionProject = project; actionName = action; }
     Q_INVOKABLE void refreshProjects() { ++refreshCount; }
+    Q_INVOKABLE void downloadProjectForLocal(const QString &project, bool overwrite)
+    {
+        localArchiveProject = project;
+        localArchiveOverwrite = overwrite;
+        archiveBusy = true;
+        emit archiveBusyChanged();
+    }
+    Q_INVOKABLE bool uploadLocalProject(const QString &project, const QVariantList &entries)
+    {
+        localUploadProject = project;
+        localUploadEntries = entries;
+        localUploadBusy = true;
+        emit localUploadStatusChanged();
+        return true;
+    }
     Q_INVOKABLE void openMainProjectSource(const QString &) {}
     Q_INVOKABLE void setCoverEditor(QObject *editor) { coverEditor = editor; }
     QVariantList projects() const
@@ -150,6 +212,9 @@ signals:
     void projectCreationChanged();
     void projectActionChanged();
     void projectTrashChanged(const QString &projectId, const QString &action);
+    void archiveBusyChanged();
+    void archiveStatusChanged();
+    void localUploadStatusChanged();
 private:
     bool m_busy = false;
 };
@@ -399,6 +464,55 @@ public:
     }
 };
 
+class FakeLocalProjects : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(bool pluginInstalled MEMBER pluginInstalled NOTIFY changed)
+    Q_PROPERTY(QVariantList projects MEMBER projects NOTIFY changed)
+    Q_PROPERTY(QString error MEMBER error NOTIFY changed)
+public:
+    bool pluginInstalled = false;
+    bool serverCopy = false;
+    QVariantList projects{QVariantMap{{QStringLiteral("name"), QStringLiteral("Paper")}}};
+    QString error;
+    QString fingerprint = QStringLiteral("copy-fingerprint");
+    QString snapshotError;
+    QVariantList snapshotEntries;
+    int snapshots = 0;
+    int releases = 0;
+    Q_INVOKABLE void refresh() {}
+    Q_INVOKABLE QVariantList localFiles(const QString &) { return {}; }
+    Q_INVOKABLE bool hasServerCopy(const QString &, const QString &, const QString &)
+    { return serverCopy; }
+    Q_INVOKABLE QString serverCopyFingerprint(const QString &, const QString &, const QString &)
+    { return serverCopy ? fingerprint : QString(); }
+    Q_INVOKABLE QVariantList snapshotServerCopy(const QString &, const QString &, const QString &,
+                                                const QString &)
+    {
+        ++snapshots;
+        error = snapshotError;
+        return snapshotError.isEmpty() ? snapshotEntries : QVariantList();
+    }
+    Q_INVOKABLE void releaseUploadSnapshot() { ++releases; }
+signals:
+    void changed();
+    void serverCopySaved(const QString &projectId, const QString &path);
+};
+
+class FakeCompilationLog : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(QString projectName MEMBER projectName NOTIFY changed)
+    Q_PROPERTY(QString log MEMBER log NOTIFY changed)
+    Q_PROPERTY(bool busy MEMBER busy NOTIFY changed)
+public:
+    QString projectName;
+    QString log;
+    bool busy = false;
+signals:
+    void changed();
+};
+
 class FakeLoginClient : public QObject
 {
     Q_OBJECT
@@ -407,6 +521,7 @@ class FakeLoginClient : public QObject
     Q_PROPERTY(QString error READ error CONSTANT)
     Q_PROPERTY(QVariantList cachedAccounts MEMBER cachedAccounts)
     Q_PROPERTY(bool autoRestoreServer MEMBER autoRestoreServer)
+    Q_PROPERTY(bool lastSectionLocal MEMBER lastSectionLocal)
 public:
     QString rememberedServer() const { return remembered; }
     QStringList rememberedServers() const { return {QStringLiteral("https://example.org"),
@@ -416,6 +531,7 @@ public:
     QString remembered = QStringLiteral("https://example.org");
     QVariantList cachedAccounts;
     bool autoRestoreServer = true;
+    bool lastSectionLocal = false;
     QString cachedUser;
     QString removedAccount;
     QString requestedServer;
@@ -426,6 +542,7 @@ public:
     Q_INVOKABLE bool removeCachedAccount(const QString &server, const QString &user)
     { selected = server; removedAccount = user; return true; }
     Q_INVOKABLE void requestServerRemoval(const QString &server) { requestedServer = server; }
+    Q_INVOKABLE void setLastSectionLocal(bool value) { lastSectionLocal = value; }
 };
 
 class FakeBackgroundClient : public QObject
@@ -476,13 +593,80 @@ public:
     bool allowRead = true;
     bool allowDelete = true;
     int reads = 0;
+    int managersCreated = 0;
+    bool managerCreatedReady = false;
     QStringList deleted;
+    Q_INVOKABLE void managerCreated(bool ready) { ++managersCreated; managerCreatedReady = ready; }
     Q_INVOKABLE bool retrieveAllCookies() { ++reads; return allowRead; }
     Q_INVOKABLE bool deleteCookies(const QString &url, const QString &name)
     { deleted.append(url + QLatin1Char(' ') + name); return allowDelete; }
 signals:
     void allCookiesAvailable(const QVariantList &cookies);
     void cookiesDeleted(int count);
+};
+
+class FakeSiteDataManager : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(bool ready MEMBER ready NOTIFY readyChanged)
+public:
+    bool ready = true;
+    bool allowUpdate = true;
+    bool allowQuery = true;
+    bool deferQuery = false;
+    quint64 cookieCount = 1;
+    int updates = 0;
+    int queries = 0;
+    Q_INVOKABLE bool updateBrowsingDataInfo()
+    {
+        ++updates;
+        if (allowUpdate)
+            emit browsingDataInfoUpdated();
+        return allowUpdate;
+    }
+    Q_INVOKABLE bool getSiteDataInfo(const QString &url)
+    {
+        ++queries;
+        if (allowQuery && !deferQuery)
+            emit siteDataInfoAvailable(url, cookieCount, 0, 0, 0);
+        return allowQuery;
+    }
+signals:
+    void readyChanged();
+    void browsingDataInfoUpdated();
+    void siteDataInfoAvailable(const QString &url, quint64 allCookiesCount,
+                              quint64 partitionedCookiesCount, quint64 totalStorageSize,
+                              quint64 partitionedStorageSize);
+};
+
+class FakeWebLoginClient : public FakeRemovalClient
+{
+    Q_OBJECT
+    Q_PROPERTY(QString server READ server CONSTANT)
+    Q_PROPERTY(bool busy MEMBER busy NOTIFY busyChanged)
+    Q_PROPERTY(bool authenticated MEMBER authenticated NOTIFY authenticatedChanged)
+    Q_PROPERTY(bool backgroundCookiePending MEMBER backgroundCookiePending NOTIFY backgroundCookiePendingChanged)
+    Q_PROPERTY(bool serverRemovalPending MEMBER serverRemovalPending NOTIFY serverRemovalPendingChanged)
+    Q_PROPERTY(QString error READ currentError NOTIFY errorChanged)
+public:
+    QString server() const { return QStringLiteral("https://example.org"); }
+    QString currentError() const { return error; }
+    bool busy = false;
+    bool authenticated = false;
+    bool backgroundCookiePending = false;
+    bool serverRemovalPending = false;
+    int browserLogins = 0;
+    Q_INVOKABLE bool isProjectListUrl(const QUrl &url) const
+    { return url == QUrl(QStringLiteral("https://example.org/project")); }
+    Q_INVOKABLE void finishBrowserLogin(const QVariantList &) { ++browserLogins; }
+    Q_INVOKABLE void setServerRemovalPending(bool value)
+    { serverRemovalPending = value; emit serverRemovalPendingChanged(); }
+signals:
+    void busyChanged();
+    void authenticatedChanged();
+    void backgroundCookiePendingChanged();
+    void serverRemovalPendingChanged();
+    void errorChanged();
 };
 
 class FakePdfClient : public QObject
@@ -507,6 +691,9 @@ class FakePdfClient : public QObject
     Q_PROPERTY(QString sourceText READ sourceText NOTIFY sourceTextChanged)
     Q_PROPERTY(QString sourceError READ sourceError NOTIFY sourceErrorChanged)
     Q_PROPERTY(bool sourceBusy READ sourceBusy NOTIFY sourceBusyChanged)
+    Q_PROPERTY(bool twoPaneLayout MEMBER twoPaneLayout NOTIFY twoPaneLayoutChanged)
+    Q_PROPERTY(QStringList hiddenEditorActions MEMBER hiddenEditorActions NOTIFY hiddenEditorActionsChanged)
+    Q_PROPERTY(QStringList editorActionPriority MEMBER editorActionPriority NOTIFY editorActionPriorityChanged)
     Q_PROPERTY(bool pdfOnLeft MEMBER pdfOnLeft NOTIFY pdfOnLeftChanged)
     Q_PROPERTY(int editorFontScale MEMBER editorFontScale NOTIFY editorFontScaleChanged)
     Q_PROPERTY(int completionHintCount MEMBER completionHintCount NOTIFY completionHintCountChanged)
@@ -544,6 +731,9 @@ public:
     QString sourceError() const { return m_sourceError; }
     bool sourceBusy() const { return m_sourceBusy; }
     int saves = 0;
+    bool twoPaneLayout = false;
+    QStringList hiddenEditorActions;
+    QStringList editorActionPriority;
     bool pdfOnLeft = false;
     int editorFontScale = 100;
     int completionHintCount = 0;
@@ -583,6 +773,9 @@ signals:
     void pdfBusyChanged();
     void sourceBusyChanged();
     void sourceErrorChanged();
+    void twoPaneLayoutChanged();
+    void hiddenEditorActionsChanged();
+    void editorActionPriorityChanged();
     void pdfOnLeftChanged();
     void editorFontScaleChanged();
     void completionHintCountChanged();
@@ -599,6 +792,24 @@ private:
     QString m_sourceError;
     bool m_pdfBusy = false;
     bool m_sourceBusy = false;
+};
+
+class FakeLocalSyncClient : public FakePdfClient
+{
+    Q_OBJECT
+public:
+    bool snapshotCurrent = true;
+    int inverseRequests = 0;
+    Q_INVOKABLE bool syncSourceCurrent(const QString &, const QString &, const QString &)
+    {
+        if (!snapshotCurrent)
+            emit syncError(QStringLiteral("outdated snapshot"));
+        return snapshotCurrent;
+    }
+    Q_INVOKABLE void syncPdfToSource(const QString &, int, double, double)
+    {
+        ++inverseRequests;
+    }
 };
 
 class FakeWebView : public QObject
@@ -659,6 +870,7 @@ private slots:
     void pagesAndPickersAllowLandscape();
     void russianTranslations();
     void coverShowsProjectsAndRecentEdits();
+    void localCoverShowsProjectsAndEditor();
     void coverDoesNotCaptureHiddenPdf();
     void opensProjectFilesByType();
     void folderBackNavigation();
@@ -670,10 +882,15 @@ private slots:
     void editorRedoShortcut();
     void editorAndPdfWheelAfterEditing();
     void completesLatexCommands();
+    void completesPythonInLocalEditor();
     void completionTabHint();
     void findsAndReplacesText();
     void editorScrollsLongDocuments();
+    void importsPythonWithRealEditor_data();
+    void importsPythonWithRealEditor();
     void projectViewFiltersArchived();
+    void savesProjectOnDevice();
+    void uploadsLocalProjectFromProjectPage();
     void offlineEditorDoesNotUseLegacyDraft();
     void createsProjectFromToolbar();
     void managesProjectTrash();
@@ -687,6 +904,8 @@ private slots:
     void latexHighlightingPreservesText();
     void highlightsLatexContexts();
     void highlightsBibliography();
+    void highlightsPythonDocumentsAndExecutedBlocks();
+    void highlightsPythonThroughEditor();
     void compileWaitsForSave();
     void saveShortcutOnlyOnActiveEditor();
     void reopensLastFile();
@@ -694,9 +913,16 @@ private slots:
     void attachedEditorDefersInitialization();
     void restoresServerAtStartup();
     void opensCachedAccountAtStartup();
+    void restoresLocalProjectsAtStartup();
     void reconnectsInBackground();
     void removesServerCookies();
+    void handlesEmptyCookieStore();
+    void serverSignInStartsWithoutAccountCookies();
+    void serverInputAndSignInLayout();
     void showsServerSelectionWhenRestoreUnavailable();
+    void localProjectsNavigationAndLandscape();
+    void localEditorUsesExistingEditorAndPreservesConflicts();
+    void localEditorSyncTeX();
     void editorAppBarActions();
     void editorAppBarMouseClicks();
     void editorSettingsMouseClick();
@@ -706,6 +932,7 @@ private slots:
     void editorSettingsAndZoom();
     void portraitPdfNavigation();
     void settingsPersistAcrossClients();
+    void changesServerFromProjects_data();
     void changesServerFromProjects();
     void restoresLastProjectNavigation();
     void projectForwardNavigationRequiresAttachedEditor();
@@ -721,6 +948,7 @@ void AutoLoginTests::initTestCase()
     qmlRegisterType<OpenRouterClient>("Abedul", 1, 0, "OpenRouterClient");
     qmlRegisterType<WolframAlphaClient>("Abedul", 1, 0, "WolframAlphaClient");
     qmlRegisterType<ReversoClient>("Abedul", 1, 0, "ReversoClient");
+    qmlRegisterType<DoiClient>("Abedul", 1, 0, "DoiClient");
 }
 
 void AutoLoginTests::doubleTapRespectsClipping()
@@ -1201,7 +1429,7 @@ void AutoLoginTests::russianTranslations()
         QObject *ai = page->findChild<QObject *>(QStringLiteral("editorAiAssistant"));
         QVERIFY(files && access && ai);
         QCOMPARE(files->property("text").toString(), QString::fromUtf8("Файлы"));
-        QCOMPARE(access->property("text").toString(), QString::fromUtf8("Доступ"));
+        QCOMPARE(access->property("context").toString(), QString::fromUtf8("Доступ"));
         QCOMPARE(ai->property("text").toString(), QString());
         QByteArray payload;
         QString error;
@@ -1419,6 +1647,7 @@ void AutoLoginTests::coverDoesNotCaptureHiddenPdf()
     QTemporaryDir directory;
     DraftStore drafts(directory.path());
     FakePdfClient client;
+    client.twoPaneLayout = true;
     const QString pdfPath = QDir(directory.path()).filePath(QStringLiteral("cover.pdf"));
     {
         QPdfWriter writer(pdfPath);
@@ -1465,6 +1694,87 @@ void AutoLoginTests::coverDoesNotCaptureHiddenPdf()
     QTRY_VERIFY(preview->property("visible").toBool());
     QTRY_VERIFY(timer->property("running").toBool());
     pageItem->setVisible(false);
+}
+
+void AutoLoginTests::localCoverShowsProjectsAndEditor()
+{
+    QTemporaryDir directory;
+    LocalProjects projects(QStringLiteral("missing"), directory.path());
+    QVERIFY(projects.createProject(QStringLiteral("Paper")));
+    DraftStore drafts(QDir(directory.path()).filePath(QStringLiteral("cloud")));
+    DraftStore localDrafts(QDir(directory.path()).filePath(QStringLiteral("local")));
+    FakePdfClient client;
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("overleafClient"), &client);
+    engine.rootContext()->setContextProperty(QStringLiteral("draftStore"), &drafts);
+    engine.rootContext()->setContextProperty(QStringLiteral("localDraftStore"), &localDrafts);
+    engine.rootContext()->setContextProperty(QStringLiteral("localProjects"), &projects);
+    QQmlComponent component(&engine);
+    component.setData(R"(
+        import QtQuick 2.0
+        import Sailfish.Silica 1.0
+        import "." as Pages
+        ApplicationWindow {
+            property var projectsPage
+            property var editorPage
+            property var activePage: pageStack.currentPage
+            initialPage: Component { Page { objectName: "localProjectsPage" } }
+            Component {
+                id: editor
+                Page {
+                    property bool localMode: true
+                    property string projectId: "Paper"
+                    property string projectName: "Paper"
+                    property string coverSnippet: "local edit"
+                    property bool coverSideBySide: false
+                    property var coverPdfSnapshot: null
+                    property var attachedPdfPage: null
+                    property bool dirty: true
+                    property bool allowSave: true
+                    function saveDraft() { if (allowSave) dirty = false }
+                }
+            }
+            Pages.CoverPage { objectName: "testCover"; navigationStack: pageStack }
+            function openEditor() {
+                projectsPage = pageStack.currentPage
+                editorPage = pageStack.pushAttached(editor)
+                pageStack.navigateForward(PageStackAction.Immediate)
+                overleafClient.setCoverEditor(editorPage)
+                overleafClient.coverShowsProjects = false
+            }
+        }
+    )", QUrl::fromLocalFile(QStringLiteral(AUTO_LOGIN_QML_PATH)));
+    QScopedPointer<QObject> window(component.create());
+    QVERIFY2(window, qPrintable(component.errorString()));
+    QObject *cover = window->findChild<QObject *>(QStringLiteral("testCover"));
+    QVERIFY(cover);
+    QTRY_VERIFY(cover->property("showLocalProjects").toBool());
+    const QVariantList visible = cover->property("visibleProjects").toList();
+    QCOMPARE(visible.size(), 1);
+    QCOMPARE(visible.first().toMap().value(QStringLiteral("name")).toString(), QStringLiteral("Paper"));
+    QVERIFY(QMetaObject::invokeMethod(window.data(), "openEditor"));
+    QObject *editor = window->property("editorPage").value<QObject *>();
+    QVERIFY(editor);
+    QTRY_VERIFY(!cover->property("showProjectList").toBool());
+    QCOMPARE(cover->findChild<QObject *>(QStringLiteral("coverSnippet"))->property("text").toString(),
+             QStringLiteral("local edit"));
+    QVERIFY(!cover->findChild<QObject *>(QStringLiteral("coverCloudActionsWithPdf"))->property("enabled").toBool());
+    QVERIFY(!cover->findChild<QObject *>(QStringLiteral("coverCloudActionsWithoutPdf"))->property("enabled").toBool());
+    QObject *back = cover->findChild<QObject *>(QStringLiteral("coverShowLocalProjects"));
+    QVERIFY(back);
+    editor->setProperty("allowSave", false);
+    QVERIFY(QMetaObject::invokeMethod(back, "triggered"));
+    QCOMPARE(window->property("activePage").value<QObject *>(), editor);
+    QVERIFY(!cover->property("showProjectList").toBool());
+    editor->setProperty("allowSave", true);
+    QVERIFY(QMetaObject::invokeMethod(back, "triggered"));
+    QCOMPARE(window->property("activePage").value<QObject *>(), window->property("projectsPage").value<QObject *>());
+    QVERIFY(!editor->property("dirty").toBool());
+    QVERIFY(cover->property("showProjectList").toBool());
+    QObject *forward = cover->findChild<QObject *>(QStringLiteral("coverShowEditor"));
+    QVERIFY(forward);
+    QVERIFY(QMetaObject::invokeMethod(forward, "triggered"));
+    QCOMPARE(window->property("activePage").value<QObject *>(), editor);
 }
 
 void AutoLoginTests::attachedEditorSurvivesNavigation()
@@ -1692,6 +2002,7 @@ void AutoLoginTests::editorAndPdfWheelAfterEditing()
     QTemporaryDir directory;
     DraftStore drafts(directory.path());
     FakePdfClient client;
+    client.twoPaneLayout = true;
     const QString pdfPath = QDir(directory.path()).filePath(QStringLiteral("wheel.pdf"));
     {
         QPdfWriter writer(pdfPath);
@@ -1867,6 +2178,33 @@ void AutoLoginTests::completesLatexCommands()
         QVERIFY(QMetaObject::invokeMethod(input, "undo"));
         QCOMPARE(input->property("text").toString(), snippet.first);
     }
+
+    const QList<QPair<QString, QString>> pythonSnippets = {
+        {QStringLiteral("\\lstlisting"), QString()},
+        {QStringLiteral("\\lstpython"), QStringLiteral("[language=Python]")}
+    };
+    for (const auto &snippet : pythonSnippets) {
+        editor->setProperty("text", snippet.first);
+        input->setProperty("cursorPosition", snippet.first.length());
+        QVERIFY2(shortcut->property("enabled").toBool(), qPrintable(snippet.first));
+        QVERIFY(hint->property("text").toString().contains(
+                    QStringLiteral("\\begin{lstlisting}") + snippet.second));
+        QKeyEvent key(QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier);
+        QCoreApplication::sendEvent(input, &key);
+        const QString opening = QStringLiteral("\\begin{lstlisting}%1\n    ").arg(snippet.second);
+        QCOMPARE(input->property("text").toString(),
+                 opening + QStringLiteral("\n\\end{lstlisting}"));
+        QCOMPARE(input->property("cursorPosition").toInt(), opening.length());
+        QVERIFY(QMetaObject::invokeMethod(input, "undo"));
+        QCOMPARE(input->property("text").toString(), snippet.first);
+    }
+
+    editor->setProperty("text", QStringLiteral("\\begin{lst"));
+    input->setProperty("cursorPosition", QStringLiteral("\\begin{lst").length());
+    QCOMPARE(page->property("latexCompletion").toString(), QStringLiteral("listing}"));
+    QKeyEvent listingEnvironmentTab(QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier);
+    QCoreApplication::sendEvent(input, &listingEnvironmentTab);
+    QCOMPARE(input->property("text").toString(), QStringLiteral("\\begin{lstlisting}"));
 
     editor->setProperty("text", QStringLiteral("\\begin{eqn}"));
     input->setProperty("cursorPosition", 10);
@@ -2630,6 +2968,8 @@ void AutoLoginTests::editorScrollsLongDocuments()
         painter.drawText(100, 100, QStringLiteral("Second page"));
     }
     page->setProperty("largeScreen", true);
+    client.twoPaneLayout = true;
+    emit client.twoPaneLayoutChanged();
     window.setGeometry(0, 0, 800, 600);
     pageItem->setSize(QSizeF(800, 600));
     textInput->forceActiveFocus();
@@ -2777,7 +3117,7 @@ void AutoLoginTests::projectViewFiltersArchived()
     QVERIFY2(component.isReady(), qPrintable(component.errorString()));
     QScopedPointer<QObject> page(component.create());
     QVERIFY2(page, qPrintable(component.errorString()));
-    QVERIFY(!page->property("backNavigation").toBool());
+    QVERIFY(page->property("backNavigation").toBool());
     QObject *list = page->findChild<QObject *>(QStringLiteral("projectList"));
     QObject *loading = page->findChild<QObject *>(QStringLiteral("projectsLoading"));
     QObject *create = page->findChild<QObject *>(QStringLiteral("createProject"));
@@ -2842,6 +3182,135 @@ void AutoLoginTests::projectViewFiltersArchived()
     QVERIFY(!archive->property("visible").toBool());
     QCOMPARE(trash->property("text").toString(), QStringLiteral("Projects"));
     QCOMPARE(list->property("count").toInt(), 2);
+}
+
+void AutoLoginTests::savesProjectOnDevice()
+{
+    FakeProjectClient client;
+    FakeLocalProjects localProjects;
+    FakePageStack stack;
+    QTemporaryDir directory;
+    DraftStore drafts(directory.path());
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("overleafClient"), &client);
+    engine.rootContext()->setContextProperty(QStringLiteral("localProjects"), &localProjects);
+    engine.rootContext()->setContextProperty(QStringLiteral("draftStore"), &drafts);
+    engine.rootContext()->setContextProperty(QStringLiteral("pageStack"), &stack);
+    const QUrl base = QUrl::fromLocalFile(QStringLiteral(AUTO_LOGIN_QML_PATH));
+    QQmlComponent component(&engine, base.resolved(QUrl(QStringLiteral("ProjectsPage.qml"))));
+    QScopedPointer<QObject> page(component.create());
+    QVERIFY2(page, qPrintable(component.errorString()));
+    const QVariant project = QVariantMap{{QStringLiteral("id"), QStringLiteral("one")},
+                                         {QStringLiteral("name"), QStringLiteral("Active")}};
+
+    localProjects.error = QStringLiteral("identity error");
+    QVERIFY(QMetaObject::invokeMethod(page.data(), "saveOnDevice", Q_ARG(QVariant, project)));
+    QCOMPARE(page->property("navigationError").toString(), localProjects.error);
+    QCOMPARE(stack.pushes, 0);
+    localProjects.error.clear();
+    localProjects.serverCopy = true;
+    QVERIFY(QMetaObject::invokeMethod(page.data(), "saveOnDevice", Q_ARG(QVariant, project)));
+    QVERIFY(stack.pushProperties.value(QStringLiteral("overwrite")).toBool());
+    QQmlComponent *dialogComponent = qobject_cast<QQmlComponent *>(stack.pushedComponent);
+    QVERIFY(dialogComponent);
+    QScopedPointer<QObject> dialog(dialogComponent->beginCreate(dialogComponent->creationContext()));
+    QVERIFY(dialog);
+    dialog->setProperty("project", project);
+    dialog->setProperty("overwrite", true);
+    dialogComponent->completeCreate();
+    QVERIFY2(!dialogComponent->isError(), qPrintable(dialogComponent->errorString()));
+
+    client.archiveBusy = true;
+    QVERIFY(QMetaObject::invokeMethod(dialog.data(), "accepted"));
+    QVERIFY(!page->property("savingLocal").toBool());
+    QVERIFY(client.localArchiveProject.isEmpty());
+    QVERIFY(!page->property("navigationError").toString().isEmpty());
+
+    client.archiveBusy = false;
+    QVERIFY(QMetaObject::invokeMethod(dialog.data(), "accepted"));
+    QCOMPARE(client.localArchiveProject, QStringLiteral("one"));
+    QVERIFY(client.localArchiveOverwrite);
+    QVERIFY(page->property("savingLocal").toBool());
+    localProjects.error = QStringLiteral("import failed");
+    emit localProjects.changed();
+    client.archiveBusy = false;
+    emit client.archiveBusyChanged();
+    QVERIFY(!page->property("savingLocal").toBool());
+    QCOMPARE(page->property("navigationError").toString(), QStringLiteral("import failed"));
+    localProjects.error.clear();
+    localProjects.refresh();
+    QCOMPARE(page->property("navigationError").toString(), QStringLiteral("import failed"));
+
+    localProjects.serverCopy = false;
+    QVERIFY(QMetaObject::invokeMethod(page.data(), "saveOnDevice", Q_ARG(QVariant, project)));
+    QVERIFY(!stack.pushProperties.value(QStringLiteral("overwrite")).toBool());
+}
+
+void AutoLoginTests::uploadsLocalProjectFromProjectPage()
+{
+    FakeProjectClient client;
+    FakeLocalProjects localProjects;
+    FakePageStack stack;
+    QTemporaryDir directory;
+    DraftStore drafts(directory.path());
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("overleafClient"), &client);
+    engine.rootContext()->setContextProperty(QStringLiteral("localProjects"), &localProjects);
+    engine.rootContext()->setContextProperty(QStringLiteral("draftStore"), &drafts);
+    engine.rootContext()->setContextProperty(QStringLiteral("pageStack"), &stack);
+    const QUrl base = QUrl::fromLocalFile(QStringLiteral(AUTO_LOGIN_QML_PATH));
+    QQmlComponent component(&engine, base.resolved(QUrl(QStringLiteral("ProjectsPage.qml"))));
+    QScopedPointer<QObject> page(component.create());
+    QVERIFY2(page, qPrintable(component.errorString()));
+    const QVariant project = QVariantMap{{QStringLiteral("id"), QStringLiteral("one")},
+                                         {QStringLiteral("name"), QStringLiteral("Active")}};
+
+    localProjects.pluginInstalled = true;
+    localProjects.serverCopy = true;
+    localProjects.snapshotEntries = {
+        QVariantMap{{QStringLiteral("path"), QStringLiteral("main.tex")},
+                    {QStringLiteral("type"), QStringLiteral("file")}}
+    };
+    localProjects.snapshotError = QStringLiteral("The local copy changed after confirmation.");
+    QVERIFY(QMetaObject::invokeMethod(page.data(), "uploadLocalCopy", Q_ARG(QVariant, project)));
+    QCOMPARE(stack.pushProperties.value(QStringLiteral("fingerprint")).toString(),
+             localProjects.fingerprint);
+    QQmlComponent *dialogComponent = qobject_cast<QQmlComponent *>(stack.pushedComponent);
+    QVERIFY(dialogComponent);
+    QScopedPointer<QObject> dialog(dialogComponent->beginCreate(dialogComponent->creationContext()));
+    QVERIFY(dialog);
+    dialog->setProperty("project", project);
+    dialog->setProperty("fingerprint", localProjects.fingerprint);
+    dialogComponent->completeCreate();
+    QVERIFY2(!dialogComponent->isError(), qPrintable(dialogComponent->errorString()));
+    QVERIFY(QMetaObject::invokeMethod(dialog.data(), "accepted"));
+    QCOMPARE(localProjects.snapshots, 1);
+    QCOMPARE(page->property("navigationError").toString(), localProjects.snapshotError);
+    QVERIFY(client.localUploadProject.isEmpty());
+
+    localProjects.snapshotError.clear();
+    QVERIFY(QMetaObject::invokeMethod(page.data(), "uploadLocalCopy", Q_ARG(QVariant, project)));
+    dialogComponent = qobject_cast<QQmlComponent *>(stack.pushedComponent);
+    QVERIFY(dialogComponent);
+    dialog.reset(dialogComponent->beginCreate(dialogComponent->creationContext()));
+    QVERIFY(dialog);
+    dialog->setProperty("project", project);
+    dialog->setProperty("fingerprint", localProjects.fingerprint);
+    dialogComponent->completeCreate();
+    QVERIFY2(!dialogComponent->isError(), qPrintable(dialogComponent->errorString()));
+    QVERIFY(QMetaObject::invokeMethod(dialog.data(), "accepted"));
+    QCOMPARE(localProjects.snapshots, 2);
+    QCOMPARE(client.localUploadProject, QStringLiteral("one"));
+    QCOMPARE(client.localUploadEntries.size(), 1);
+    QCOMPARE(client.localUploadEntries.first().toMap().value(QStringLiteral("path")).toString(),
+             QStringLiteral("main.tex"));
+    QVERIFY(page->property("uploadingLocal").toBool());
+
+    client.localUploadBusy = false;
+    emit client.localUploadStatusChanged();
+    QVERIFY(!page->property("uploadingLocal").toBool());
+    QCOMPARE(localProjects.releases, 1);
+    QVERIFY(page->property("localMessage").toString().contains(QStringLiteral("Cloud-only")));
 }
 
 void AutoLoginTests::createsProjectFromToolbar()
@@ -3442,6 +3911,7 @@ void AutoLoginTests::pdfPaneLoadsDocument()
     }
     DraftStore drafts(QDir(directory.path()).filePath(QStringLiteral("drafts")));
     FakePdfClient client;
+    client.twoPaneLayout = true;
     QQmlEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("overleafClient"), &client);
     engine.rootContext()->setContextProperty(QStringLiteral("draftStore"), &drafts);
@@ -3769,6 +4239,319 @@ void AutoLoginTests::highlightsBibliography()
     QCOMPARE(colorAt(third, third.text().indexOf(QLatin1Char('%'))), QColor(Qt::gray));
 }
 
+void AutoLoginTests::completesPythonInLocalEditor()
+{
+    IsolatedAiData isolatedData;
+    QTemporaryDir directory;
+    DraftStore drafts(directory.path());
+    FakePdfClient cloud;
+    FakePdfClient local;
+    cloud.offline = true;
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("overleafClient"), &cloud);
+    engine.rootContext()->setContextProperty(QStringLiteral("draftStore"), &drafts);
+    engine.rootContext()->setContextProperty(QStringLiteral("localProjectClient"), &local);
+    engine.rootContext()->setContextProperty(QStringLiteral("localDraftStore"), &drafts);
+    const QUrl base = QUrl::fromLocalFile(QStringLiteral(AUTO_LOGIN_QML_PATH));
+    QQmlComponent component(&engine);
+    component.setData(R"QML(
+import QtQuick 2.0
+import Sailfish.Silica 1.0
+ApplicationWindow {
+    property var editorPage
+    initialPage: Component { Page {} }
+    function openEditor() {
+        editorPage = pageStack.push(Qt.resolvedUrl("EditorPage.qml"),
+                                    { projectId: "test", localMode: true }, PageStackAction.Immediate)
+    }
+}
+)QML", base);
+    QQuickRenderControl renderControl;
+    QQuickWindow window(&renderControl);
+    window.resize(600, 800);
+    window.contentItem()->setSize(window.size());
+    window.show();
+    window.requestActivate();
+    QScopedPointer<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    QQuickItem *rootItem = qobject_cast<QQuickItem *>(root.data());
+    QVERIFY(rootItem);
+    rootItem->setParentItem(window.contentItem());
+    rootItem->setSize(window.size());
+    QVERIFY(QMetaObject::invokeMethod(root.data(), "openEditor"));
+    QObject *page = root->property("editorPage").value<QObject *>();
+    QVERIFY(page);
+    page->setProperty("currentFile", QStringLiteral("/script.py"));
+    page->setProperty("initialized", true);
+    QObject *editor = page->findChild<QObject *>(QStringLiteral("draftEditor"));
+    QVERIFY(editor);
+    QQuickItem *input = qobject_cast<QQuickItem *>(editor->property("_editor").value<QObject *>());
+    QVERIFY(input);
+    QQuickItem *hint = page->findChild<QQuickItem *>(QStringLiteral("latexCompletionHint"));
+    QVERIFY(hint);
+    QObject *shortcut = page->findChild<QObject *>(QStringLiteral("latexCompletionKeyFilter"));
+    QVERIFY(shortcut);
+    for (const QSize &size : {QSize(600, 800), QSize(800, 600)}) {
+        window.resize(size);
+        window.contentItem()->setSize(size);
+        rootItem->setSize(size);
+        input->forceActiveFocus();
+        QTRY_VERIFY(input->hasActiveFocus());
+        editor->setProperty("text", QString());
+        QTest::keyClick(&window, Qt::Key_P);
+        QTest::keyClick(&window, Qt::Key_R);
+        QTest::keyClick(&window, Qt::Key_I);
+        QCOMPARE(input->property("text").toString(), QStringLiteral("pri"));
+        QTRY_COMPARE(page->property("latexCompletion").toString(), QStringLiteral("nt"));
+        QTRY_VERIFY(hint->isVisible());
+        QTest::keyClick(&window, Qt::Key_Tab);
+        QCOMPARE(input->property("text").toString(), QStringLiteral("print"));
+
+        editor->setProperty("text", QStringLiteral("total_value = 5\ntotal_v"));
+        input->setProperty("cursorPosition", input->property("text").toString().size());
+        QCOMPARE(page->property("latexCompletion").toString(), QStringLiteral("alue"));
+        QTest::keyClick(&window, Qt::Key_Tab);
+        QCOMPARE(input->property("text").toString(), QStringLiteral("total_value = 5\ntotal_value"));
+
+        editor->setProperty("text", QStringLiteral("  def"));
+        input->setProperty("cursorPosition", 5);
+        QTest::keyClick(&window, Qt::Key_Tab);
+        QCOMPARE(input->property("text").toString(), QStringLiteral("  def ():\n      "));
+        QCOMPARE(input->property("cursorPosition").toInt(), 6);
+        QVERIFY(QMetaObject::invokeMethod(input, "undo"));
+        QCOMPARE(input->property("text").toString(), QStringLiteral("  def"));
+
+        editor->setProperty("text", QStringLiteral("# pri"));
+        input->setProperty("cursorPosition", 5);
+        QVERIFY(!shortcut->property("enabled").toBool());
+        editor->setProperty("text", QStringLiteral("'''hello\npri"));
+        input->setProperty("cursorPosition", input->property("text").toString().size());
+        QVERIFY(!shortcut->property("enabled").toBool());
+    }
+}
+
+void AutoLoginTests::highlightsPythonDocumentsAndExecutedBlocks()
+{
+    QTextDocument document;
+    QVERIFY(document.documentLayout());
+    LatexSyntaxHighlighter highlighter(&document);
+    highlighter.commandColor = Qt::red;
+    highlighter.commentColor = Qt::gray;
+    highlighter.mathColor = Qt::blue;
+    highlighter.argumentColor = Qt::green;
+    auto colorAt = [&document](int position) {
+        const QTextBlock block = document.findBlock(position);
+        const int offset = position - block.position();
+        for (const auto &range : block.layout()->additionalFormats()) {
+            if (offset >= range.start && offset < range.start + range.length)
+                return range.format.foreground().color();
+        }
+        return QColor();
+    };
+    const QString python = QStringLiteral(
+                "@decorator\n"
+                "class Sample:\n"
+                "    def run(self):\n"
+                "        value = 42\n"
+                "        text = f'''first line\n"
+                "second line {value}'''\n"
+                "        # comment\n"
+                "        return print(text)\n");
+    highlighter.pythonMode = true;
+    document.setPlainText(python);
+    highlighter.rehighlight();
+    QCOMPARE(colorAt(python.indexOf(QStringLiteral("@decorator"))), QColor(Qt::red));
+    QCOMPARE(colorAt(python.indexOf(QStringLiteral("42"))), QColor(Qt::green));
+    QCOMPARE(colorAt(python.indexOf(QStringLiteral("f'''"))), QColor(Qt::blue));
+    QCOMPARE(colorAt(python.indexOf(QStringLiteral("# comment"))), QColor(Qt::gray));
+    highlighter.highlightPythonRange(0, python.size());
+    QVERIFY(colorAt(python.indexOf(QStringLiteral("@decorator"))) == QColor(Qt::red));
+    QCOMPARE(colorAt(python.indexOf(QStringLiteral("class"))), QColor(Qt::red));
+    QCOMPARE(colorAt(python.indexOf(QStringLiteral("Sample"))), QColor(Qt::red));
+    QCOMPARE(colorAt(python.indexOf(QStringLiteral("def run"))), QColor(Qt::red));
+    QCOMPARE(colorAt(python.indexOf(QStringLiteral("42"))), QColor(Qt::green));
+    QCOMPARE(colorAt(python.indexOf(QStringLiteral("f'''"))), QColor(Qt::blue));
+    QCOMPARE(colorAt(python.indexOf(QStringLiteral("second line"))), QColor(Qt::blue));
+    QCOMPARE(colorAt(python.indexOf(QStringLiteral("# comment"))), QColor(Qt::gray));
+    QCOMPARE(colorAt(python.indexOf(QStringLiteral("print"))), QColor(Qt::green));
+    QCOMPARE(document.toPlainText(), python);
+    highlighter.clearPythonHighlight();
+    QCOMPARE(colorAt(python.indexOf(QStringLiteral("class"))), QColor(Qt::red));
+    QCOMPARE(colorAt(python.indexOf(QStringLiteral("print"))), QColor(Qt::green));
+
+    highlighter.pythonMode = false;
+    const QString tex = QStringLiteral(
+                "\\begin{minted}{python}\n"
+                "def run():\n"
+                "    print(42) # comment\n"
+                "\\end{minted}\n"
+                "\\section{Unchanged}\n");
+    document.setPlainText(tex);
+    highlighter.rehighlight();
+    const int start = tex.indexOf(QLatin1Char('\n')) + 1;
+    const int end = tex.indexOf(QStringLiteral("\\end{minted}"));
+    highlighter.highlightPythonRange(start, end - start);
+    QCOMPARE(colorAt(tex.indexOf(QStringLiteral("def"))), QColor(Qt::red));
+    QCOMPARE(colorAt(tex.indexOf(QStringLiteral("print"))), QColor(Qt::green));
+    QCOMPARE(colorAt(tex.indexOf(QStringLiteral("42"))), QColor(Qt::green));
+    QCOMPARE(colorAt(tex.indexOf(QStringLiteral("# comment"))), QColor(Qt::gray));
+    QCOMPARE(colorAt(tex.indexOf(QStringLiteral("\\section"))), QColor(Qt::red));
+    highlighter.clearPythonHighlight();
+    QCOMPARE(colorAt(tex.indexOf(QStringLiteral("run"))), QColor(Qt::green));
+    QCOMPARE(document.toPlainText(), tex);
+
+    highlighter.highlightPythonFocus(start, end - start);
+    QCOMPARE(colorAt(tex.indexOf(QStringLiteral("def"))), QColor(Qt::red));
+    QVERIFY(!colorAt(tex.indexOf(QStringLiteral("\\section"))).isValid());
+    QTextCursor cursor(&document);
+    cursor.setPosition(0);
+    cursor.insertText(QStringLiteral("% inserted\n"));
+    QString edited = document.toPlainText();
+    QCOMPARE(colorAt(edited.indexOf(QStringLiteral("def"))), QColor(Qt::red));
+    QVERIFY(!colorAt(edited.indexOf(QStringLiteral("\\section"))).isValid());
+    cursor.setPosition(edited.indexOf(QStringLiteral("print")));
+    cursor.insertText(QStringLiteral("return "));
+    edited = document.toPlainText();
+    QTRY_COMPARE(colorAt(edited.indexOf(QStringLiteral("return"))), QColor(Qt::red));
+    cursor.setPosition(0);
+    cursor.setPosition(QStringLiteral("% inserted\n").length(), QTextCursor::KeepAnchor);
+    cursor.removeSelectedText();
+    edited = document.toPlainText();
+    QCOMPARE(colorAt(edited.indexOf(QStringLiteral("return"))), QColor(Qt::red));
+    QVERIFY(!colorAt(edited.indexOf(QStringLiteral("\\section"))).isValid());
+    const int editedStart = edited.indexOf(QStringLiteral("def"));
+    const int editedEnd = edited.indexOf(QStringLiteral("\\end{minted}"));
+    cursor.setPosition(editedStart);
+    cursor.setPosition(editedEnd, QTextCursor::KeepAnchor);
+    cursor.removeSelectedText();
+    edited = document.toPlainText();
+    QVERIFY(!colorAt(edited.indexOf(QStringLiteral("\\section"))).isValid());
+    cursor.insertText(QStringLiteral("print(2)\n"));
+    edited = document.toPlainText();
+    QTRY_COMPARE(colorAt(edited.indexOf(QStringLiteral("print"))), QColor(Qt::green));
+    QVERIFY(!colorAt(edited.indexOf(QStringLiteral("\\section"))).isValid());
+    highlighter.clearPythonHighlight();
+    QCOMPARE(colorAt(edited.indexOf(QStringLiteral("\\section"))), QColor(Qt::red));
+}
+
+void AutoLoginTests::highlightsPythonThroughEditor()
+{
+    QTemporaryDir directory;
+    DraftStore drafts(directory.path());
+    FakePdfClient client;
+    client.twoPaneLayout = true;
+    FakePythonClient python;
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("overleafClient"), &client);
+    engine.rootContext()->setContextProperty(QStringLiteral("draftStore"), &drafts);
+    engine.rootContext()->setContextProperty(QStringLiteral("pythonClient"), &python);
+    const QUrl base = QUrl::fromLocalFile(QStringLiteral(AUTO_LOGIN_QML_PATH));
+    QQmlComponent component(&engine);
+    component.setData(R"QML(
+import QtQuick 2.0
+import Sailfish.Silica 1.0
+ApplicationWindow {
+    property var editorPage
+    initialPage: Component { Page {} }
+    function openEditor() {
+        editorPage = pageStack.push(Qt.resolvedUrl("EditorPage.qml"),
+                                    { projectId: "test" }, PageStackAction.Immediate)
+    }
+}
+)QML", base);
+    QQuickRenderControl renderControl;
+    QQuickWindow window(&renderControl);
+    window.resize(800, 600);
+    window.contentItem()->setSize(window.size());
+    window.show();
+    window.requestActivate();
+    QScopedPointer<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    QQuickItem *rootItem = qobject_cast<QQuickItem *>(root.data());
+    QVERIFY(rootItem);
+    rootItem->setParentItem(window.contentItem());
+    rootItem->setSize(window.size());
+    QVERIFY(QMetaObject::invokeMethod(root.data(), "openEditor"));
+    QObject *page = root->property("editorPage").value<QObject *>();
+    QVERIFY(page);
+    const QString tex = QStringLiteral("\\section{Test}\n\\begin{lstlisting}[language=Python]\ndef run():\n    print(42)\n\\end{lstlisting}\n");
+    client.setSource(QStringLiteral("/main.tex"), tex);
+    QObject *editor = page->findChild<QObject *>(QStringLiteral("draftEditor"));
+    QVERIFY(editor);
+    QObject *input = editor->property("_editor").value<QObject *>();
+    QVERIFY(input);
+    QQuickTextDocument *quickDocument = input->property("textDocument").value<QQuickTextDocument *>();
+    QVERIFY(quickDocument);
+    QTextDocument *document = quickDocument->textDocument();
+    QVERIFY(document);
+    const auto colorAt = [document](int position) {
+        const QTextBlock block = document->findBlock(position);
+        const int offset = position - block.position();
+        for (const auto &range : block.layout()->additionalFormats()) {
+            if (offset >= range.start && offset < range.start + range.length)
+                return range.format.foreground().color();
+        }
+        return QColor();
+    };
+    const int keyword = tex.indexOf(QStringLiteral("def"));
+    input->setProperty("cursorPosition", keyword);
+    const QColor before = colorAt(keyword);
+    QQuickItem *inputItem = qobject_cast<QQuickItem *>(input);
+    QVERIFY(inputItem);
+    inputItem->forceActiveFocus();
+    QTRY_VERIFY(inputItem->hasActiveFocus());
+    QObject *shortcut = page->findChild<QObject *>(QStringLiteral("pythonRunShortcut"));
+    QVERIFY(shortcut);
+    QCOMPARE(shortcut->property("portableText").toString(), QStringLiteral("Ctrl+P"));
+    QVERIFY(shortcut->property("enabled").toBool());
+    input->setProperty("cursorPosition", 0);
+    QTest::keyClick(&window, Qt::Key_P, Qt::ControlModifier);
+    QVERIFY(python.source.isEmpty());
+    QVERIFY(!page->property("pythonResultVisible").toBool());
+    QVERIFY(colorAt(0).isValid());
+    input->setProperty("cursorPosition", keyword);
+    QTest::keyClick(&window, Qt::Key_P, Qt::ControlModifier);
+    QCOMPARE(python.source, QStringLiteral("def run():\n    print(42)\n"));
+    QVERIFY(page->property("pythonWaiting").toBool());
+    QCOMPARE(page->property("pendingPythonHighlightStart").toInt(), keyword);
+    QCOMPARE(page->property("pendingPythonHighlightText").toString(), tex);
+    QTRY_VERIFY(colorAt(keyword) != before);
+    QVERIFY(colorAt(keyword).isValid());
+    QVERIFY(!colorAt(0).isValid());
+    QVERIFY(!page->property("dirty").toBool());
+    input->setProperty("cursorPosition", 0);
+    const int invalidations = python.invalidations;
+    QTest::keyClick(&window, Qt::Key_P, Qt::ControlModifier);
+    QCOMPARE(python.runs, 1);
+    QCOMPARE(python.invalidations, invalidations);
+    QVERIFY(page->property("pythonWaiting").toBool());
+    QVERIFY(!colorAt(0).isValid());
+    QVERIFY(QMetaObject::invokeMethod(input, "insert", Q_ARG(int, 0), Q_ARG(QString, QStringLiteral("% hello\n"))));
+    const int shiftedKeyword = keyword + QStringLiteral("% hello\n").length();
+    QTRY_VERIFY(colorAt(shiftedKeyword).isValid());
+    QVERIFY(!colorAt(QStringLiteral("% hello\n").length()).isValid());
+    QVERIFY(page->property("dirty").toBool());
+    emit python.finished(QString(), QString(), QStringLiteral("failed"), QStringList(), false);
+    QVERIFY(!page->property("pythonWaiting").toBool());
+    LatexHighlighter *actualHighlighter = page->property("highlighter").value<LatexHighlighter *>();
+    QVERIFY(actualHighlighter);
+    QCOMPARE(actualHighlighter->textDocument(), quickDocument);
+    QVERIFY(colorAt(shiftedKeyword).isValid());
+    QVERIFY(!colorAt(QStringLiteral("% hello\n").length()).isValid());
+    client.setPdfBusy(true);
+    QTRY_COMPARE(colorAt(shiftedKeyword), before);
+    client.setPdfBusy(false);
+    client.setSource(QStringLiteral("/script.py"), QStringLiteral("def run():\n    print(42)\n"));
+    QTRY_VERIFY(colorAt(0).isValid());
+    const QColor pythonColor = colorAt(0);
+    inputItem->forceActiveFocus();
+    QTest::keyClick(&window, Qt::Key_P, Qt::ControlModifier);
+    QCOMPARE(python.source, QStringLiteral("def run():\n    print(42)\n"));
+    QCOMPARE(python.runs, 2);
+    client.setPdfBusy(true);
+    QTRY_COMPARE(colorAt(0), pythonColor);
+}
+
 void AutoLoginTests::compileWaitsForSave()
 {
     QTemporaryDir directory;
@@ -3950,6 +4733,7 @@ void AutoLoginTests::removesServerCookies()
 {
     FakeRemovalClient client;
     FakeRemovalCookies cookies;
+    FakeSiteDataManager siteData;
     QQmlEngine engine;
     const QUrl base = QUrl::fromLocalFile(QStringLiteral(AUTO_LOGIN_QML_PATH));
     QQmlComponent component(&engine, base.resolved(QUrl(QStringLiteral("ServerCookieRemoval.qml"))));
@@ -3957,6 +4741,7 @@ void AutoLoginTests::removesServerCookies()
     QVERIFY2(controller, qPrintable(component.errorString()));
     controller->setProperty("client", QVariant::fromValue(static_cast<QObject *>(&client)));
     controller->setProperty("cookieManager", QVariant::fromValue(static_cast<QObject *>(&cookies)));
+    controller->setProperty("siteDataManager", QVariant::fromValue(static_cast<QObject *>(&siteData)));
     component.completeCreate();
     QVERIFY(QMetaObject::invokeMethod(controller.data(), "start",
                                      Q_ARG(QVariant, QStringLiteral("https://example.org"))));
@@ -3999,6 +4784,290 @@ void AutoLoginTests::removesServerCookies()
     QVERIFY(!client.pending);
     QVERIFY(client.removed.isEmpty());
     QVERIFY(!client.error.isEmpty());
+    client.error.clear();
+    controller->setProperty("removeServerOnSuccess", false);
+    QSignalSpy finished(controller.data(), SIGNAL(finished(bool,QString)));
+    QVERIFY(finished.isValid());
+    QVERIFY(QMetaObject::invokeMethod(controller.data(), "start",
+                                      Q_ARG(QVariant, QStringLiteral("https://example.org"))));
+    emit cookies.allCookiesAvailable({first, unrelated});
+    emit cookies.cookiesDeleted(1);
+    emit cookies.allCookiesAvailable({unrelated});
+    QCOMPARE(finished.count(), 1);
+    QVERIFY(finished.first().first().toBool());
+    QVERIFY(client.removed.isEmpty());
+    QVERIFY(!client.pending);
+    QVERIFY(client.error.isEmpty());
+    cookies.allowRead = false;
+    QVERIFY(QMetaObject::invokeMethod(controller.data(), "start",
+                                      Q_ARG(QVariant, QStringLiteral("https://example.org"))));
+    QCOMPARE(finished.count(), 2);
+    QVERIFY(!finished.last().first().toBool());
+    QVERIFY(!finished.last().at(1).toString().isEmpty());
+    QVERIFY(client.removed.isEmpty());
+    QVERIFY(!client.pending);
+}
+
+void AutoLoginTests::handlesEmptyCookieStore()
+{
+    FakeRemovalClient client;
+    FakeRemovalCookies cookies;
+    FakeSiteDataManager siteData;
+    siteData.cookieCount = 0;
+    siteData.ready = false;
+    QQmlEngine engine;
+    const QUrl base = QUrl::fromLocalFile(QStringLiteral(AUTO_LOGIN_QML_PATH));
+    QQmlComponent component(&engine, base.resolved(QUrl(QStringLiteral("ServerCookieRemoval.qml"))));
+    QScopedPointer<QObject> controller(component.beginCreate(engine.rootContext()));
+    QVERIFY2(controller, qPrintable(component.errorString()));
+    controller->setProperty("client", QVariant::fromValue(static_cast<QObject *>(&client)));
+    controller->setProperty("cookieManager", QVariant::fromValue(static_cast<QObject *>(&cookies)));
+    controller->setProperty("siteDataManager", QVariant::fromValue(static_cast<QObject *>(&siteData)));
+    controller->setProperty("removeServerOnSuccess", false);
+    component.completeCreate();
+    QSignalSpy finished(controller.data(), SIGNAL(finished(bool,QString)));
+    const auto start = [&controller]() {
+        return QMetaObject::invokeMethod(controller.data(), "start",
+                                        Q_ARG(QVariant, QStringLiteral("https://example.org")));
+    };
+    QVERIFY(start());
+    QVERIFY(client.pending);
+    QCOMPARE(siteData.updates, 0);
+    QCOMPARE(cookies.reads, 0);
+    QCOMPARE(finished.count(), 0);
+    siteData.ready = true;
+    emit siteData.readyChanged();
+    QCOMPARE(finished.count(), 1);
+    QVERIFY(finished.last().first().toBool());
+    QCOMPARE(siteData.updates, 2);
+    QCOMPARE(siteData.queries, 2);
+    QCOMPARE(cookies.reads, 0);
+    QVERIFY(cookies.deleted.isEmpty());
+    QVERIFY(!client.pending);
+    QVERIFY(client.removed.isEmpty());
+
+    siteData.allowUpdate = false;
+    QVERIFY(start());
+    QCOMPARE(finished.count(), 2);
+    QVERIFY(!finished.last().first().toBool());
+    QVERIFY(!finished.last().at(1).toString().isEmpty());
+    QCOMPARE(cookies.reads, 0);
+    QVERIFY(!client.pending);
+    siteData.allowUpdate = true;
+    siteData.allowQuery = false;
+    QVERIFY(start());
+    QCOMPARE(finished.count(), 3);
+    QVERIFY(!finished.last().first().toBool());
+    QVERIFY(!finished.last().at(1).toString().isEmpty());
+    QCOMPARE(cookies.reads, 0);
+    QVERIFY(!client.pending);
+
+    siteData.allowQuery = true;
+    QVERIFY(start());
+    QCOMPARE(finished.count(), 4);
+    QVERIFY(finished.last().first().toBool());
+    QVERIFY(!client.pending);
+    controller->setProperty("removeServerOnSuccess", true);
+    QVERIFY(start());
+    QCOMPARE(client.removed, QStringLiteral("https://example.org"));
+    QVERIFY(!client.pending);
+    QCOMPARE(cookies.reads, 0);
+
+    controller->setProperty("removeServerOnSuccess", false);
+    siteData.deferQuery = true;
+    const int finishedBeforeQuery = finished.count();
+    QVERIFY(start());
+    emit siteData.siteDataInfoAvailable(QStringLiteral("https://other.example"), 0, 0, 0, 0);
+    QVERIFY(client.pending);
+    QCOMPARE(finished.count(), finishedBeforeQuery);
+    emit siteData.siteDataInfoAvailable(QStringLiteral("https://example.org/"), 0, 0, 0, 0);
+    QVERIFY(client.pending);
+    QCOMPARE(finished.count(), finishedBeforeQuery);
+    emit siteData.siteDataInfoAvailable(QStringLiteral("https://example.org/"), 0, 0, 0, 0);
+    QCOMPARE(finished.count(), finishedBeforeQuery + 1);
+    QVERIFY(finished.last().first().toBool());
+    QVERIFY(!client.pending);
+    QCOMPARE(cookies.reads, 0);
+}
+
+void AutoLoginTests::serverSignInStartsWithoutAccountCookies()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QDir root(directory.path());
+    QVERIFY(root.mkpath(QStringLiteral("ru/auroraos/WebView")));
+    const QString module = root.filePath(QStringLiteral("ru/auroraos/WebView/"));
+    const auto writeModuleFile = [&module](const QString &name, const QByteArray &contents) {
+        QFile file(module + name);
+        return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size();
+    };
+    QVERIFY(writeModuleFile(QStringLiteral("qmldir"),
+        "module ru.auroraos.WebView\nWebView 1.0 WebView.qml\n"
+        "TouchInput 1.0 TouchInput.qml\nKeyboardInput 1.0 KeyboardInput.qml\n"
+        "singleton PreferenceManager 1.0 PreferenceManager.qml\n"
+        "singleton CookieManager 1.0 CookieManager.qml\n"
+        "singleton BrowsingDataManager 1.0 BrowsingDataManager.qml\n"));
+    QVERIFY(writeModuleFile(QStringLiteral("PreferenceManager.qml"),
+        "pragma Singleton\nimport QtQuick 2.0\nQtObject { "
+        "property bool isReady: false; signal ready() }\n"));
+    QVERIFY(writeModuleFile(QStringLiteral("WebView.qml"),
+        "import QtQuick 2.0\nItem { property url url; property bool loading: false; "
+        "signal loadStart(); signal loadFinished(int httpStatusCode) }\n"));
+    QVERIFY(writeModuleFile(QStringLiteral("TouchInput.qml"), "import QtQuick 2.0\nQtObject {}\n"));
+    QVERIFY(writeModuleFile(QStringLiteral("KeyboardInput.qml"),
+        "import QtQuick 2.0\nQtObject { property bool enabled: false }\n"));
+    QVERIFY(writeModuleFile(QStringLiteral("CookieManager.qml"),
+        "pragma Singleton\nimport QtQuick 2.0\nimport ru.auroraos.WebView 1.0\nItem { id: manager; "
+        "property bool accessible: false; "
+        "Component.onCompleted: { accessible = PreferenceManager.isReady; "
+        "cookieBackend.managerCreated(accessible) } "
+        "signal urlCookiesAvailable(var cookies); signal allCookiesAvailable(var cookies); "
+        "signal cookiesDeleted(int count); "
+        "function retrieveUrlCookies(url) { return accessible } "
+        "function retrieveAllCookies() { return accessible && cookieBackend.retrieveAllCookies() } "
+        "function deleteCookies(url, name) { return accessible && cookieBackend.deleteCookies(url, name) } "
+        "Connections { target: cookieBackend; "
+        "onAllCookiesAvailable: manager.allCookiesAvailable(cookies); "
+        "onCookiesDeleted: manager.cookiesDeleted(count) } }\n"));
+    QVERIFY(writeModuleFile(QStringLiteral("BrowsingDataManager.qml"),
+        "pragma Singleton\nimport QtQuick 2.0\nItem { id: manager; property bool ready: true; "
+        "signal browsingDataInfoUpdated(); "
+        "signal siteDataInfoAvailable(string url, double allCookiesCount, double partitionedCookiesCount, "
+        "double totalStorageSize, double partitionedStorageSize); "
+        "function updateBrowsingDataInfo() { return siteDataBackend.updateBrowsingDataInfo() } "
+        "function getSiteDataInfo(url) { return siteDataBackend.getSiteDataInfo(url) } "
+        "Connections { target: siteDataBackend; "
+        "onBrowsingDataInfoUpdated: manager.browsingDataInfoUpdated(); "
+        "onSiteDataInfoAvailable: manager.siteDataInfoAvailable(url, allCookiesCount, "
+        "partitionedCookiesCount, totalStorageSize, partitionedStorageSize) } }\n"));
+
+    FakeWebLoginClient client;
+    FakeRemovalCookies cookies;
+    FakeSiteDataManager siteData;
+    FakePageStack stack;
+    QQmlEngine engine;
+    engine.addImportPath(directory.path());
+    engine.rootContext()->setContextProperty(QStringLiteral("overleafClient"), &client);
+    engine.rootContext()->setContextProperty(QStringLiteral("pageStack"), &stack);
+    engine.rootContext()->setContextProperty(QStringLiteral("cookieBackend"), &cookies);
+    engine.rootContext()->setContextProperty(QStringLiteral("siteDataBackend"), &siteData);
+    QQmlComponent preferencesComponent(&engine);
+    preferencesComponent.setData(
+        "import QtQuick 2.0\nimport ru.auroraos.WebView 1.0\n"
+        "QtObject { property var manager: PreferenceManager }", QUrl());
+    QScopedPointer<QObject> preferences(preferencesComponent.create());
+    QVERIFY2(preferences, qPrintable(preferencesComponent.errorString()));
+    QObject *manager = preferences->property("manager").value<QObject *>();
+    QVERIFY(manager);
+    const QUrl base = QUrl::fromLocalFile(QStringLiteral(AUTO_LOGIN_QML_PATH));
+    QQmlComponent cleanerComponent(&engine, base.resolved(QUrl(QStringLiteral("ServerCookieRemoval.qml"))));
+    QScopedPointer<QObject> cleaner(cleanerComponent.beginCreate(engine.rootContext()));
+    QVERIFY2(cleaner, qPrintable(cleanerComponent.errorString()));
+    cleaner->setProperty("client", QVariant::fromValue(static_cast<QObject *>(&client)));
+    cleaner->setProperty("removeServerOnSuccess", false);
+    cleanerComponent.completeCreate();
+    QQmlComponent component(&engine, base.resolved(QUrl(QStringLiteral("WebLoginPage.qml"))));
+    QScopedPointer<QObject> page(component.beginCreate(engine.rootContext()));
+    QVERIFY2(page, qPrintable(component.errorString()));
+    page->setProperty("freshLogin", true);
+    QVERIFY(page->setProperty("cookieCleaner", QVariant::fromValue(engine.newQObject(cleaner.data()))));
+    component.completeCreate();
+    QCOMPARE(page->property("cookieCleaner").value<QObject *>(), cleaner.data());
+    QObject *webView = page->findChild<QObject *>(QStringLiteral("loginWebView"));
+    QVERIFY(webView);
+    QVERIFY(page->property("freshLogin").toBool());
+    QVERIFY(!page->property("loginReady").toBool());
+    QCOMPARE(webView->property("url").toUrl(), QUrl(QStringLiteral("about:blank")));
+    QCOMPARE(cookies.reads, 0);
+    QCOMPARE(cookies.managersCreated, 0);
+    QVERIFY(!page->property("browserReady").toBool());
+    QVERIFY(manager->setProperty("isReady", true));
+    QVERIFY(QMetaObject::invokeMethod(manager, "ready"));
+    QVERIFY(page->property("browserReady").toBool());
+    QCOMPARE(cookies.managersCreated, 1);
+    QVERIFY(cookies.managerCreatedReady);
+    QVERIFY2(page->property("message").toString().isEmpty(),
+             qPrintable(page->property("message").toString()));
+    QCOMPARE(cookies.reads, 1);
+    QCOMPARE(webView->property("url").toUrl(), QUrl(QStringLiteral("about:blank")));
+    QVariantMap session{{QStringLiteral("domain"), QStringLiteral("example.org")},
+                        {QStringLiteral("name"), QStringLiteral("session")},
+                        {QStringLiteral("path"), QStringLiteral("/")}};
+    QVariantMap unrelated{{QStringLiteral("domain"), QStringLiteral("other.org")},
+                          {QStringLiteral("name"), QStringLiteral("other")},
+                          {QStringLiteral("path"), QStringLiteral("/")}};
+    emit cookies.allCookiesAvailable({session, unrelated});
+    QCOMPARE(cookies.deleted, QStringList{QStringLiteral("https://example.org/ session")});
+    QCOMPARE(webView->property("url").toUrl(), QUrl(QStringLiteral("about:blank")));
+    emit cookies.cookiesDeleted(1);
+    QCOMPARE(webView->property("url").toUrl(), QUrl(QStringLiteral("about:blank")));
+    emit cookies.allCookiesAvailable({unrelated});
+    QCOMPARE(webView->property("url").toUrl(), QUrl(QStringLiteral("https://example.org/login")));
+    QVERIFY(client.removed.isEmpty());
+    QCOMPARE(client.browserLogins, 0);
+
+    cookies.allowRead = false;
+    QScopedPointer<QObject> retryPage(component.beginCreate(engine.rootContext()));
+    QVERIFY2(retryPage, qPrintable(component.errorString()));
+    retryPage->setProperty("freshLogin", true);
+    retryPage->setProperty("cookieCleaner", QVariant::fromValue(engine.newQObject(cleaner.data())));
+    component.completeCreate();
+    QObject *retryView = retryPage->findChild<QObject *>(QStringLiteral("loginWebView"));
+    QVERIFY(retryView);
+    QVERIFY(retryPage->property("browserReady").toBool());
+    QVERIFY(!retryPage->property("clearingCookies").toBool());
+    QCOMPARE(retryView->property("url").toUrl(), QUrl(QStringLiteral("about:blank")));
+    QVERIFY(!retryPage->property("message").toString().isEmpty());
+    QVERIFY(client.removed.isEmpty());
+    cookies.allowRead = true;
+    retryPage->setProperty("message", QString());
+    QVERIFY(QMetaObject::invokeMethod(retryPage.data(), "prepareFreshLogin"));
+    emit cookies.allCookiesAvailable({unrelated});
+    emit cookies.allCookiesAvailable({unrelated});
+    QCOMPARE(retryView->property("url").toUrl(), QUrl(QStringLiteral("https://example.org/login")));
+
+    client.backgroundCookiePending = true;
+    const int readsBeforePending = cookies.reads;
+    QScopedPointer<QObject> waitingPage(component.beginCreate(engine.rootContext()));
+    QVERIFY2(waitingPage, qPrintable(component.errorString()));
+    waitingPage->setProperty("freshLogin", true);
+    waitingPage->setProperty("cookieCleaner", QVariant::fromValue(engine.newQObject(cleaner.data())));
+    component.completeCreate();
+    QObject *waitingView = waitingPage->findChild<QObject *>(QStringLiteral("loginWebView"));
+    QVERIFY(waitingView);
+    QCOMPARE(cookies.reads, readsBeforePending);
+    QCOMPARE(waitingView->property("url").toUrl(), QUrl(QStringLiteral("about:blank")));
+    client.backgroundCookiePending = false;
+    emit client.backgroundCookiePendingChanged();
+    QCOMPARE(cookies.reads, readsBeforePending + 1);
+    emit cookies.allCookiesAvailable({});
+    emit cookies.allCookiesAvailable({});
+    QCOMPARE(waitingView->property("url").toUrl(), QUrl(QStringLiteral("https://example.org/login")));
+
+    const int readsBeforeRestore = cookies.reads;
+    QScopedPointer<QObject> restorePage(component.beginCreate(engine.rootContext()));
+    QVERIFY2(restorePage, qPrintable(component.errorString()));
+    restorePage->setProperty("restoringSession", true);
+    component.completeCreate();
+    QObject *restoreView = restorePage->findChild<QObject *>(QStringLiteral("loginWebView"));
+    QVERIFY(restoreView);
+    QCOMPARE(restoreView->property("url").toUrl(), QUrl(QStringLiteral("https://example.org/project")));
+    QCOMPARE(cookies.reads, readsBeforeRestore);
+
+    QQmlComponent serviceComponent(&engine,
+            base.resolved(QUrl(QStringLiteral("ServerCookieRemovalService.qml"))));
+    QScopedPointer<QObject> service(serviceComponent.create());
+    QVERIFY2(service, qPrintable(serviceComponent.errorString()));
+    client.setServerRemovalPending(true);
+    QVERIFY(QMetaObject::invokeMethod(service.data(), "start",
+                                      Q_ARG(QVariant, QStringLiteral("https://example.org"))));
+    QCOMPARE(cookies.reads, readsBeforeRestore + 1);
+    emit cookies.allCookiesAvailable({session, unrelated});
+    emit cookies.cookiesDeleted(1);
+    emit cookies.allCookiesAvailable({unrelated});
+    QCOMPARE(client.removed, QStringLiteral("https://example.org"));
+    QVERIFY(!client.pending);
+    QVERIFY(!client.serverRemovalPending);
 }
 
 void AutoLoginTests::reconnectsInBackground()
@@ -4023,6 +5092,33 @@ void AutoLoginTests::reconnectsInBackground()
     client.offline = false;
     emit client.reconnectRequested();
     QCOMPARE(client.attempts, 2);
+}
+
+void AutoLoginTests::restoresLocalProjectsAtStartup()
+{
+    FakeLoginClient client;
+    client.lastSectionLocal = true;
+    client.cachedAccounts = {QVariantMap{{QStringLiteral("server"), QStringLiteral("https://cached.example")},
+                                         {QStringLiteral("userId"), QStringLiteral("user-one")}}};
+    FakeLocalProjects local;
+    FakePageStack stack;
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("overleafClient"), &client);
+    engine.rootContext()->setContextProperty(QStringLiteral("localProjects"), &local);
+    engine.rootContext()->setContextProperty(QStringLiteral("pageStack"), &stack);
+    const QUrl base = QUrl::fromLocalFile(QStringLiteral(AUTO_LOGIN_QML_PATH));
+    QQmlComponent component(&engine, base.resolved(QUrl(QStringLiteral("LoginPage.qml"))));
+    QScopedPointer<QObject> page(component.create());
+    QVERIFY2(page, qPrintable(component.errorString()));
+    QTRY_COMPARE(stack.pushes, 1);
+    QVERIFY(stack.lastUrl.toString().endsWith(QStringLiteral("LocalProjectsPage.qml")));
+    QVERIFY(client.cachedUser.isEmpty());
+    QVERIFY(client.selected.isEmpty());
+    QVERIFY(client.lastSectionLocal);
+    QVERIFY(QMetaObject::invokeMethod(page.data(), "openServer",
+                                      Q_ARG(QVariant, QStringLiteral("https://other.example"))));
+    QVERIFY(!client.lastSectionLocal);
+    QCOMPARE(client.selected, QStringLiteral("https://other.example"));
 }
 
 void AutoLoginTests::opensCachedAccountAtStartup()
@@ -4094,6 +5190,7 @@ void AutoLoginTests::restoresServerAtStartup()
                                      Q_ARG(QVariant, previousButton->property("text"))));
     QCOMPARE(client.selected, QStringLiteral("https://other.example"));
     QCOMPARE(stack.pushes, 2);
+    QVERIFY(stack.pushProperties.value(QStringLiteral("freshLogin")).toBool());
     QObject *removeServer = previous->findChild<QObject *>(QStringLiteral("removeSavedServer"));
     QVERIFY(removeServer);
     void *mouseEvent = nullptr;
@@ -4133,6 +5230,467 @@ void AutoLoginTests::showsServerSelectionWhenRestoreUnavailable()
     QVERIFY2(failedPage, qPrintable(component.errorString()));
     QTRY_VERIFY(!failedPage->property("restoringServer").toBool());
     QCOMPARE(stack.pushes, 0);
+}
+
+void AutoLoginTests::serverInputAndSignInLayout()
+{
+    FakeLoginClient client;
+    client.autoRestoreServer = false;
+    FakePageStack stack;
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("overleafClient"), &client);
+    engine.rootContext()->setContextProperty(QStringLiteral("pageStack"), &stack);
+    const QUrl base = QUrl::fromLocalFile(QStringLiteral(AUTO_LOGIN_QML_PATH));
+    QQmlComponent component(&engine, base.resolved(QUrl(QStringLiteral("LoginPage.qml"))));
+    QScopedPointer<QObject> object(component.create());
+    QVERIFY2(object, qPrintable(component.errorString()));
+    QQuickItem *page = qobject_cast<QQuickItem *>(object.data());
+    QQuickItem *input = object->findChild<QQuickItem *>(QStringLiteral("serverAddressInput"));
+    QQuickItem *button = object->findChild<QQuickItem *>(QStringLiteral("serverSignIn"));
+    QVERIFY(page && input && button);
+    page->setVisible(true);
+    for (const QSize &size : {QSize(360, 640), QSize(640, 360)}) {
+        page->setSize(size);
+        QTRY_VERIFY(input->mapToItem(page, QPointF()).x() + input->width()
+                    <= button->mapToItem(page, QPointF()).x());
+        const QPointF inputPos = input->mapToItem(page, QPointF());
+        const QPointF buttonPos = button->mapToItem(page, QPointF());
+        QVERIFY(input->width() > 0);
+        QVERIFY(button->width() > 0);
+        QVERIFY(inputPos.x() >= 0);
+        QVERIFY(inputPos.x() + input->width() <= buttonPos.x());
+        QVERIFY(buttonPos.x() + button->width() <= page->width());
+        QVERIFY(qAbs(inputPos.y() + input->height() / 2
+                     - buttonPos.y() - button->height() / 2) < 1.0);
+    }
+    QVERIFY(input->setProperty("text", QStringLiteral("https://new.example")));
+    void *mouseEvent = nullptr;
+    QVERIFY(QMetaObject::invokeMethod(button, "clicked",
+                                      QGenericArgument("QQuickMouseEvent*", &mouseEvent)));
+    QCOMPARE(client.selected, QStringLiteral("https://new.example"));
+    QCOMPARE(stack.pushes, 1);
+    QVERIFY(stack.pushProperties.value(QStringLiteral("freshLogin")).toBool());
+}
+
+void AutoLoginTests::localProjectsNavigationAndLandscape()
+{
+    FakeLoginClient client;
+    client.remembered.clear();
+    FakeLocalProjects local;
+    FakePageStack stack;
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("overleafClient"), &client);
+    engine.rootContext()->setContextProperty(QStringLiteral("localProjects"), &local);
+    engine.rootContext()->setContextProperty(QStringLiteral("pageStack"), &stack);
+    const QUrl base = QUrl::fromLocalFile(QStringLiteral(AUTO_LOGIN_QML_PATH));
+    QQmlComponent login(&engine, base.resolved(QUrl(QStringLiteral("LoginPage.qml"))));
+    QScopedPointer<QObject> loginPage(login.create());
+    QVERIFY2(loginPage, qPrintable(login.errorString()));
+    qobject_cast<QQuickItem *>(loginPage.data())->setVisible(true);
+    QQuickItem *option = loginPage->findChild<QQuickItem *>(QStringLiteral("onDevice"));
+    QVERIFY(option);
+    QVERIFY(!option->isVisible());
+    local.pluginInstalled = true;
+    emit local.changed();
+    QTRY_VERIFY(option->isVisible());
+    QObject *servers = loginPage->findChild<QObject *>(QStringLiteral("previousServers"));
+    QVERIFY(servers);
+    QQuickItem *serverRow = nullptr;
+    QVERIFY(QMetaObject::invokeMethod(servers, "itemAt", Q_RETURN_ARG(QQuickItem *, serverRow),
+                                      Q_ARG(int, 0)));
+    QVERIFY(serverRow);
+    QQuickItem *serverButton = serverRow->findChild<QQuickItem *>(QStringLiteral("previousServer-0"));
+    QVERIFY(serverButton);
+    QQuickItem *loginItem = qobject_cast<QQuickItem *>(loginPage.data());
+    for (const QSize &size : {QSize(600, 800), QSize(800, 600)}) {
+        loginItem->setSize(size);
+        QTRY_COMPARE(option->width(), serverButton->width());
+        QCOMPARE(option->height(), serverButton->height());
+        QCOMPARE(option->mapToItem(loginItem, QPointF()).x(),
+                 serverButton->mapToItem(loginItem, QPointF()).x());
+    }
+    void *mouseEvent = nullptr;
+    QVERIFY(QMetaObject::invokeMethod(option, "clicked",
+                                      QGenericArgument("QQuickMouseEvent*", &mouseEvent)));
+    QVERIFY(stack.lastUrl.toString().endsWith(QStringLiteral("LocalProjectsPage.qml")));
+    QVERIFY(client.lastSectionLocal);
+
+    QQmlComponent component(&engine, base.resolved(QUrl(QStringLiteral("LocalProjectsPage.qml"))));
+    QScopedPointer<QObject> object(component.create());
+    QVERIFY2(object, qPrintable(component.errorString()));
+    QQuickItem *page = qobject_cast<QQuickItem *>(object.data());
+    QQuickItem *bar = object->findChild<QQuickItem *>(QStringLiteral("localProjectsAppBar"));
+    QQuickItem *scroller = object->findChild<QQuickItem *>(QStringLiteral("localProjectsAppBarScroller"));
+    QQuickItem *list = object->findChild<QQuickItem *>(QStringLiteral("localProjectsList"));
+    QQuickItem *settings = object->findChild<QQuickItem *>(QStringLiteral("localProjectSettings"));
+    QQuickItem *create = object->findChild<QQuickItem *>(QStringLiteral("createLocalProject"));
+    QVERIFY(page && bar && scroller && list && settings && create);
+    QCOMPARE(create->property("text").toString(), QStringLiteral("New project"));
+    QCOMPARE(settings->property("text").toString(), QStringLiteral("Settings"));
+    page->setVisible(true);
+    // A standalone Page has no ApplicationWindow to make its AppBar visible.
+    bar->setVisible(true);
+    for (const QSize &size : {QSize(360, 640), QSize(600, 800), QSize(800, 600)}) {
+        page->setSize(size);
+        QTRY_VERIFY(bar->width() >= page->width());
+        QVERIFY(qAbs(list->y() - (scroller->y() + scroller->height())) < 1.0);
+        QVERIFY(qAbs(list->height() + list->y() - page->height()) < 1.0);
+        QTRY_VERIFY(settings->isVisible());
+        QVERIFY(settings->width() > 0);
+        const qreal left = settings->mapToItem(bar, QPointF()).x();
+        const qreal createLeft = create->mapToItem(bar, QPointF()).x();
+        QVERIFY(createLeft >= 0);
+        QVERIFY(createLeft + create->width() <= left);
+        QVERIFY(left >= 0);
+        QVERIFY(left + settings->width() <= bar->width());
+        QVERIFY(bar->width() - scroller->width() >=
+                qMax(qreal(0), left + settings->width() - scroller->width()));
+    }
+    QVERIFY(QMetaObject::invokeMethod(settings, "clicked",
+                                      QGenericArgument("QQuickMouseEvent*", &mouseEvent)));
+    QVERIFY(stack.lastUrl.toString().endsWith(QStringLiteral("SettingsPage.qml")));
+    QVERIFY(QMetaObject::invokeMethod(object.data(), "openProject",
+                                      Q_ARG(QVariant, QStringLiteral("Paper")),
+                                      Q_ARG(QVariant, QString()), Q_ARG(QVariant, -1)));
+    QVERIFY(stack.lastUrl.toString().endsWith(QStringLiteral("EditorPage.qml")));
+    QCOMPARE(stack.attachedProperties.value(QStringLiteral("projectId")).toString(), QStringLiteral("Paper"));
+    QVERIFY(stack.attachedProperties.value(QStringLiteral("localMode")).toBool());
+    QCOMPARE(stack.forwards, 1);
+
+    QVERIFY(!object->findChild<QObject *>(QStringLiteral("showLocalPdf")));
+    QVERIFY(!object->findChild<QObject *>(QStringLiteral("showLocalCompilationLog")));
+    QQmlComponent filesComponent(&engine, base.resolved(QUrl(QStringLiteral("LocalProjectFilesPage.qml"))));
+    QScopedPointer<QObject> filesObject(filesComponent.create());
+    QVERIFY2(filesObject, qPrintable(filesComponent.errorString()));
+    QQuickItem *filesPage = qobject_cast<QQuickItem *>(filesObject.data());
+    QQuickItem *filesBar = filesObject->findChild<QQuickItem *>(QStringLiteral("localFilesAppBar"));
+    QQuickItem *filesScroller = filesObject->findChild<QQuickItem *>(QStringLiteral("filesAppBarScroll"));
+    QQuickItem *filesList = filesObject->findChild<QQuickItem *>(QStringLiteral("localFilesList"));
+    QVERIFY(filesPage && filesBar && filesScroller && filesList);
+    for (const QSize &size : {QSize(600, 800), QSize(800, 600)}) {
+        filesPage->setSize(size);
+        QTRY_COMPARE(filesScroller->width(), filesPage->width());
+        QVERIFY(filesBar->width() >= filesScroller->width());
+        QVERIFY(qAbs(filesList->y() - (filesScroller->y() + filesScroller->height())) < 1.0);
+        QVERIFY(qAbs(filesList->height() + filesList->y() - filesPage->height()) < 1.0);
+    }
+}
+
+void AutoLoginTests::importsPythonWithRealEditor_data()
+{
+    QTest::addColumn<QSize>("size");
+    QTest::addColumn<bool>("asFile");
+    QTest::newRow("portrait-block") << QSize(600, 800) << false;
+    QTest::newRow("portrait-file") << QSize(600, 800) << true;
+    QTest::newRow("landscape-block") << QSize(800, 600) << false;
+    QTest::newRow("landscape-file") << QSize(800, 600) << true;
+}
+
+void AutoLoginTests::importsPythonWithRealEditor()
+{
+    QFETCH(QSize, size);
+    QFETCH(bool, asFile);
+    QTemporaryDir directory;
+    LocalProjects projects(QStringLiteral("missing"), directory.path());
+    QVERIFY(projects.createProject(QStringLiteral("Paper")));
+    const QString scriptPath = QDir(directory.path()).filePath(QStringLiteral("script.py"));
+    QFile script(scriptPath);
+    QVERIFY(script.open(QIODevice::WriteOnly));
+    QCOMPARE(script.write("print(42)\n"), qint64(10));
+    script.close();
+    TinyTeXClient tiny(&projects);
+    LocalProjectClient local(&projects, &tiny);
+    DraftStore localDrafts(QDir(directory.path()).filePath(QStringLiteral("drafts")));
+    localDrafts.setAccount(QStringLiteral("abedul-local"), QStringLiteral("device"));
+    DraftStore cloudDrafts(QDir(directory.path()).filePath(QStringLiteral("cloud")));
+    FakePdfClient cloud;
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("overleafClient"), &cloud);
+    engine.rootContext()->setContextProperty(QStringLiteral("draftStore"), &cloudDrafts);
+    engine.rootContext()->setContextProperty(QStringLiteral("localProjectClient"), &local);
+    engine.rootContext()->setContextProperty(QStringLiteral("localDraftStore"), &localDrafts);
+    engine.rootContext()->setContextProperty(QStringLiteral("localProjects"), &projects);
+    QQmlComponent component(&engine);
+    component.setData(R"QML(
+import QtQuick 2.0
+import Sailfish.Silica 1.0
+ApplicationWindow {
+    id: root
+    property var editorPage
+    property var destination
+    property url scriptUrl
+    initialPage: Component { Page {} }
+    function openEditor() {
+        editorPage = pageStack.push(Qt.resolvedUrl("EditorPage.qml"), {
+            projectId: "Paper", projectName: "Paper", localMode: true
+        }, PageStackAction.Immediate)
+    }
+    function openDestination() {
+        destination = pageStack.push(Qt.resolvedUrl("ExternalPythonPage.qml"), {
+            document: { url: scriptUrl, name: "script.py", extension: "py", text: "print(42)\n" },
+            editorPage: editorPage
+        }, PageStackAction.Immediate)
+    }
+}
+)QML", QUrl::fromLocalFile(QStringLiteral(AUTO_LOGIN_QML_PATH)));
+    QQuickRenderControl renderControl;
+    QQuickWindow window(&renderControl);
+    window.resize(size);
+    window.contentItem()->setSize(size);
+    QScopedPointer<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    root->setProperty("scriptUrl", QUrl::fromLocalFile(scriptPath));
+    QQuickItem *rootItem = qobject_cast<QQuickItem *>(root.data());
+    QVERIFY(rootItem);
+    rootItem->setParentItem(window.contentItem());
+    rootItem->setSize(size);
+    QVERIFY(QMetaObject::invokeMethod(root.data(), "openEditor"));
+    QObject *editorPage = root->property("editorPage").value<QObject *>();
+    QVERIFY(editorPage);
+    QObject *editor = editorPage->findChild<QObject *>(QStringLiteral("draftEditor"));
+    QVERIFY(editor);
+    editor->setProperty("text", QStringLiteral("beforeAFTER"));
+    QObject *input = editor->property("_editor").value<QObject *>();
+    QVERIFY(input);
+    input->setProperty("cursorPosition", 6);
+    QVERIFY(QMetaObject::invokeMethod(root.data(), "openDestination"));
+    QQuickItem *page = qobject_cast<QQuickItem *>(root->property("destination").value<QObject *>());
+    QVERIFY(page);
+    QQuickItem *button = page->findChild<QQuickItem *>(asFile
+        ? QStringLiteral("externalPythonAddFile") : QStringLiteral("externalPythonInsertBlock"));
+    QVERIFY(button);
+    QTRY_VERIFY(button->isEnabled());
+    renderControl.polishItems();
+    const QPoint point = button->mapToScene(QPointF(button->width() / 2, button->height() / 2)).toPoint();
+    QVERIFY(QRect(QPoint(0, 0), size).contains(point));
+    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, point);
+    const QString text = editor->property("text").toString();
+    if (asFile) {
+        QVERIFY2(text.contains(QStringLiteral("before\n\\lstinputlisting[language=Python]{\\detokenize{script.py}}\nAFTER")),
+                 qPrintable(text));
+        QVERIFY(QFileInfo::exists(QDir(directory.path()).filePath(QStringLiteral("Abedul/Paper/script.py"))));
+    } else {
+        QVERIFY2(text.contains(QStringLiteral("before\n\\begin{lstlisting}[language=Python]\nprint(42)\n\\end{lstlisting}\nAFTER")),
+                 qPrintable(text));
+    }
+}
+
+void AutoLoginTests::localEditorUsesExistingEditorAndPreservesConflicts()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        LocalProjects projects(QStringLiteral("missing"), directory.path());
+        QVERIFY(projects.createProject(QStringLiteral("Paper")));
+        QFile file(QDir(directory.path()).filePath(QStringLiteral("Abedul/Paper/main.tex")));
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        const QByteArray initial = QByteArray::fromHex("efbbbf") + "\\begin{document}\r\n";
+        QCOMPARE(file.write(initial), qint64(initial.size()));
+        file.close();
+        TinyTeXClient tiny(&projects);
+        FakeCompilationLog compilationLog;
+        LocalProjectClient local(&projects, &tiny);
+        DraftStore localDrafts(QDir(directory.path()).filePath(QStringLiteral("drafts")));
+        localDrafts.setAccount(QStringLiteral("abedul-local"), QStringLiteral("device"));
+        DraftStore cloudDrafts(QDir(directory.path()).filePath(QStringLiteral("cloud")));
+        FakePdfClient cloud;
+        FakePageStack stack;
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty(QStringLiteral("overleafClient"), &cloud);
+        engine.rootContext()->setContextProperty(QStringLiteral("draftStore"), &cloudDrafts);
+        engine.rootContext()->setContextProperty(QStringLiteral("localProjectClient"), &local);
+        engine.rootContext()->setContextProperty(QStringLiteral("localDraftStore"), &localDrafts);
+        engine.rootContext()->setContextProperty(QStringLiteral("localProjects"), &projects);
+        engine.rootContext()->setContextProperty(QStringLiteral("tinyTeX"), &compilationLog);
+        engine.rootContext()->setContextProperty(QStringLiteral("pageStack"), &stack);
+        const QUrl base = QUrl::fromLocalFile(QStringLiteral(AUTO_LOGIN_QML_PATH));
+        QQmlComponent component(&engine, base.resolved(QUrl(QStringLiteral("EditorPage.qml"))));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        QScopedPointer<QObject> page(component.beginCreate(engine.rootContext()));
+        QVERIFY(page);
+        page->setProperty("projectId", QStringLiteral("Paper"));
+        page->setProperty("projectName", QStringLiteral("Paper"));
+        page->setProperty("localMode", true);
+        component.completeCreate();
+        QCOMPARE(page->property("currentFile").toString(), QStringLiteral("main.tex"));
+        QVERIFY(QMetaObject::invokeMethod(page.data(), "activateCover"));
+        QCOMPARE(cloud.coverEditor(), page.data());
+        QVERIFY(!cloud.coverShowsProjects);
+        QObject *logAction = page->findChild<QObject *>(QStringLiteral("editorCompilationLog"));
+        QVERIFY(logAction);
+        QVERIFY(!logAction->property("enabled").toBool());
+        QVERIFY(!page->findChild<QObject *>(QStringLiteral("saveLocalFile")));
+        compilationLog.projectName = QStringLiteral("other");
+        compilationLog.log = QStringLiteral("TeX diagnostic");
+        emit compilationLog.changed();
+        QVERIFY(!logAction->property("enabled").toBool());
+        compilationLog.projectName = QStringLiteral("Paper");
+        emit compilationLog.changed();
+        QTRY_VERIFY(logAction->property("enabled").toBool());
+        void *mouseEvent = nullptr;
+        QVERIFY(QMetaObject::invokeMethod(logAction, "clicked",
+                                          QGenericArgument("QQuickMouseEvent*", &mouseEvent)));
+        QQmlComponent *logComponent = qobject_cast<QQmlComponent *>(stack.pushedComponent);
+        QVERIFY(logComponent);
+        QScopedPointer<QObject> logPage(logComponent->beginCreate(engine.rootContext()));
+        QVERIFY(logPage);
+        logPage->setProperty("logText", stack.pushProperties.value(QStringLiteral("logText")));
+        logComponent->completeCreate();
+        QVERIFY2(logPage, qPrintable(logComponent->errorString()));
+        QCOMPARE(logPage->findChild<QObject *>(QStringLiteral("localLogText"))->property("text").toString(),
+                 QStringLiteral("TeX diagnostic"));
+        QQuickItem *logItem = qobject_cast<QQuickItem *>(logPage.data());
+        QQuickItem *logBar = logPage->findChild<QQuickItem *>(QStringLiteral("localLogAppBar"));
+        QQuickItem *logContent = logPage->findChild<QQuickItem *>(QStringLiteral("localLogFlickable"));
+        QQuickItem *copy = logPage->findChild<QQuickItem *>(QStringLiteral("copyCompilationLog"));
+        QVERIFY(logItem && logBar && logContent && copy);
+        logItem->setVisible(true);
+        logBar->setVisible(true);
+        QVERIFY(copy->property("text").toString().isEmpty());
+        QVERIFY(QMetaObject::invokeMethod(copy, "clicked",
+                                          QGenericArgument("QQuickMouseEvent*", &mouseEvent)));
+        QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("TeX diagnostic"));
+        for (const QSize &size : {QSize(600, 800), QSize(800, 600)}) {
+            logItem->setSize(size);
+            QTRY_COMPARE(logContent->width(), logItem->width());
+            QVERIFY(qAbs(logContent->y() - (logBar->y() + logBar->height())) < 1.0);
+            QVERIFY(qAbs(logContent->height() + logContent->y() - logItem->height()) < 1.0);
+            QTRY_VERIFY(copy->mapToItem(logItem, QPointF()).x() >= logItem->width() / 2);
+            const qreal left = copy->mapToItem(logItem, QPointF()).x();
+            QVERIFY(left >= logItem->width() / 2);
+            QVERIFY(left + copy->width() <= logItem->width());
+        }
+        logPage.reset();
+        QObject *editor = page->findChild<QObject *>(QStringLiteral("draftEditor"));
+        QVERIFY(editor);
+        QVERIFY(editor->property("text").toString().contains(QStringLiteral("\\begin{document}")));
+        editor->setProperty("text", editor->property("text").toString() + QStringLiteral("line\n"));
+        QVERIFY(QMetaObject::invokeMethod(page.data(), "saveAndCompile"));
+        QVERIFY(!tiny.error().isEmpty());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), initial + "line\r\n");
+        file.close();
+        editor->setProperty("text", QStringLiteral("saved locally"));
+        QVERIFY(QMetaObject::invokeMethod(page.data(), "saveLocalFile"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), QByteArray("saved locally"));
+        file.close();
+        QFile chapter(QDir(directory.path()).filePath(QStringLiteral("Abedul/Paper/chapter.tex")));
+        QVERIFY(chapter.open(QIODevice::WriteOnly));
+        QCOMPARE(chapter.write("chapter"), qint64(7));
+        chapter.close();
+        editor->setProperty("text", QStringLiteral("saved when switching"));
+        QVariant opened;
+        QVERIFY(QMetaObject::invokeMethod(page.data(), "openProjectFile", Q_RETURN_ARG(QVariant, opened),
+                                          Q_ARG(QVariant, QStringLiteral("chapter.tex"))));
+        QVERIFY(opened.toBool());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), QByteArray("saved when switching"));
+        file.close();
+        QVERIFY(QMetaObject::invokeMethod(page.data(), "openProjectFile", Q_RETURN_ARG(QVariant, opened),
+                                          Q_ARG(QVariant, QStringLiteral("main.tex"))));
+        QVERIFY(opened.toBool());
+        editor->setProperty("text", QStringLiteral("my draft"));
+        QVERIFY(QMetaObject::invokeMethod(page.data(), "saveDraft"));
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(file.write("external"), qint64(8));
+        file.close();
+        QVERIFY(QMetaObject::invokeMethod(page.data(), "saveLocalFile"));
+        QVERIFY(!local.sourceError().isEmpty());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), QByteArray("external"));
+        file.close();
+        QVERIFY(QMetaObject::invokeMethod(page.data(), "openProjectFile", Q_RETURN_ARG(QVariant, opened),
+                                          Q_ARG(QVariant, QStringLiteral("chapter.tex"))));
+        QVERIFY(!opened.toBool());
+        QCOMPARE(editor->property("text").toString(), QStringLiteral("my draft"));
+        page.reset();
+        QScopedPointer<QObject> reopened(component.beginCreate(engine.rootContext()));
+        QVERIFY(reopened);
+        reopened->setProperty("projectId", QStringLiteral("Paper"));
+        reopened->setProperty("projectName", QStringLiteral("Paper"));
+        reopened->setProperty("localMode", true);
+        component.completeCreate();
+        QObject *reopenedEditor = reopened->findChild<QObject *>(QStringLiteral("draftEditor"));
+        QVERIFY(reopenedEditor);
+        QCOMPARE(reopenedEditor->property("text").toString(), QStringLiteral("my draft"));
+        QVERIFY(QMetaObject::invokeMethod(reopened.data(), "saveLocalFile"));
+        QVERIFY(!local.sourceError().isEmpty());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), QByteArray("external"));
+    }
+
+void AutoLoginTests::localEditorSyncTeX()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    DraftStore localDrafts(QDir(directory.path()).filePath(QStringLiteral("local")));
+    localDrafts.setAccount(QStringLiteral("abedul-local"), QStringLiteral("device"));
+    DraftStore cloudDrafts(QDir(directory.path()).filePath(QStringLiteral("cloud")));
+    FakePdfClient cloud;
+    FakeLocalSyncClient local;
+    FakePageStack stack;
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("overleafClient"), &cloud);
+    engine.rootContext()->setContextProperty(QStringLiteral("draftStore"), &cloudDrafts);
+    engine.rootContext()->setContextProperty(QStringLiteral("localProjectClient"), &local);
+    engine.rootContext()->setContextProperty(QStringLiteral("localDraftStore"), &localDrafts);
+    engine.rootContext()->setContextProperty(QStringLiteral("pageStack"), &stack);
+    const QUrl base = QUrl::fromLocalFile(QStringLiteral(AUTO_LOGIN_QML_PATH));
+    QQmlComponent component(&engine, base.resolved(QUrl(QStringLiteral("EditorPage.qml"))));
+    QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+    QScopedPointer<QObject> page(component.beginCreate(engine.rootContext()));
+    QVERIFY(page);
+    page->setProperty("projectId", QStringLiteral("Paper"));
+    page->setProperty("localMode", true);
+    component.completeCreate();
+    local.setSource(QStringLiteral("main.tex"), QStringLiteral("first\r\nsecond\r\n"));
+    QObject *editor = page->findChild<QObject *>(QStringLiteral("draftEditor"));
+    QVERIFY(editor);
+    QCOMPARE(editor->property("text").toString(), QStringLiteral("first\nsecond\n"));
+    const QString pdfPath = QDir(directory.path()).filePath(QStringLiteral("compiled.pdf"));
+    {
+        QPdfWriter writer(pdfPath);
+        QPainter painter(&writer);
+        QVERIFY(painter.isActive());
+        painter.drawText(100, 100, QStringLiteral("SyncTeX"));
+    }
+    local.setPdfPath(pdfPath);
+    QVariant allowed;
+    QVERIFY(QMetaObject::invokeMethod(page.data(), "syncAllowed", Q_RETURN_ARG(QVariant, allowed)));
+    QVERIFY(allowed.toBool());
+    QCOMPARE(page->property("actionError").toString(), QString());
+    QQuickItem *item = qobject_cast<QQuickItem *>(page.data());
+    QVERIFY(item);
+    for (const QSize &size : {QSize(600, 800), QSize(800, 600)}) {
+        item->setSize(size);
+        QCoreApplication::processEvents();
+        DoubleTapMonitor *monitor = page->findChild<DoubleTapMonitor *>();
+        QVERIFY(monitor);
+        QVERIFY(QMetaObject::invokeMethod(monitor, "doubleTapped", Q_ARG(qreal, 10), Q_ARG(qreal, 10)));
+        QCOMPARE(local.syncFile, QStringLiteral("main.tex"));
+        QVERIFY(cloud.syncFile.isEmpty());
+        QObject *preview = page->findChild<QObject *>(QStringLiteral("pdfPreview"));
+        QVERIFY(preview);
+        const int requests = local.inverseRequests;
+        QVERIFY(QMetaObject::invokeMethod(preview, "syncToSource",
+                                          Q_ARG(int, 1), Q_ARG(double, 100), Q_ARG(double, 100)));
+        QCOMPARE(local.inverseRequests, requests + 1);
+    }
+    emit local.syncSourcePositions({QVariantMap{{QStringLiteral("file"), QStringLiteral("chapter/part.tex")},
+                                                {QStringLiteral("line"), 1},
+                                                {QStringLiteral("column"), -1}}});
+    QCOMPARE(local.openedPath, QStringLiteral("chapter/part.tex"));
+    local.setSource(QStringLiteral("chapter/part.tex"), QStringLiteral("chapter\n"));
+    QCOMPARE(page->property("currentFile").toString(), QStringLiteral("chapter/part.tex"));
+    QVERIFY(!page->property("pendingSyncSource").value<QJSValue>().isObject());
+    local.snapshotCurrent = false;
+    QVERIFY(QMetaObject::invokeMethod(page.data(), "syncAllowed", Q_RETURN_ARG(QVariant, allowed)));
+    QVERIFY(!allowed.toBool());
+    QCOMPARE(page->property("actionError").toString(), QStringLiteral("outdated snapshot"));
+    local.snapshotCurrent = true;
+    editor->setProperty("text", QStringLiteral("unsaved draft"));
+    QVERIFY(QMetaObject::invokeMethod(page.data(), "syncAllowed", Q_RETURN_ARG(QVariant, allowed)));
+    QVERIFY(!allowed.toBool());
 }
 
 void AutoLoginTests::editorAppBarActions()
@@ -4288,7 +5846,7 @@ void AutoLoginTests::editorAppBarMouseClicks()
         import QtQuick 2.0
         import Sailfish.Silica 1.0
         ApplicationWindow {
-            width: 800; height: 600
+            width: 2000; height: 600
             property var editorPage
             property var activePage: pageStack.currentPage
             initialPage: Component { Page {} }
@@ -4300,8 +5858,8 @@ void AutoLoginTests::editorAppBarMouseClicks()
     )", base);
     QQuickRenderControl renderControl;
     QQuickWindow window(&renderControl);
-    window.resize(800, 600);
-    window.contentItem()->setSize(QSizeF(800, 600));
+    window.resize(2000, 600);
+    window.contentItem()->setSize(QSizeF(2000, 600));
     QScopedPointer<QObject> root(component.create());
     QVERIFY2(root, qPrintable(component.errorString()));
     QQuickItem *rootItem = qobject_cast<QQuickItem *>(root.data());
@@ -4328,25 +5886,104 @@ void AutoLoginTests::editorAppBarMouseClicks()
                                 QStringLiteral("reversoQuickClose"), QStringLiteral("sciHubClose"),
                                 QStringLiteral("wolframAlphaInputClose"), QStringLiteral("wolframAlphaClose")})
         QVERIFY(!page->findChild<QObject *>(name));
+    const QList<QPair<QString, QString>> toolbarActions = {
+        {QStringLiteral("saveAndCompile"), QStringLiteral("moreSaveAndCompile")},
+        {QStringLiteral("downloadProjectArchive"), QStringLiteral("moreDownloadProjectArchive")},
+        {QStringLiteral("openCachedPdf"), QStringLiteral("moreOpenCachedPdf")},
+        {QStringLiteral("editorSearch"), QStringLiteral("moreEditorSearch")},
+        {QStringLiteral("projectChat"), QStringLiteral("moreProjectChat")},
+        {QStringLiteral("projectHistory"), QStringLiteral("moreProjectHistory")},
+        {QStringLiteral("projectSharing"), QStringLiteral("moreProjectSharing")},
+        {QStringLiteral("projectComments"), QStringLiteral("moreProjectComments")},
+        {QStringLiteral("editorReverso"), QStringLiteral("moreEditorReverso")},
+        {QStringLiteral("editorWolframAlpha"), QStringLiteral("moreEditorWolframAlpha")},
+        {QStringLiteral("editorSciHub"), QStringLiteral("moreEditorSciHub")},
+        {QStringLiteral("editorKeyboardShortcuts"), QStringLiteral("moreKeyboardShortcuts")},
+        {QStringLiteral("editorSettings"), QStringLiteral("moreEditorSettings")}
+    };
+    QQuickItem *overflowButton = page->findChild<QQuickItem *>(QStringLiteral("editorMoreActions"));
+    QQuickItem *filesButton = page->findChild<QQuickItem *>(QStringLiteral("editorProjectFiles"));
+    QObject *overflowMenu = page->findChild<QObject *>(QStringLiteral("editorMorePopup"));
+    QVERIFY(overflowButton && filesButton && overflowMenu);
+    page->setProperty("projectName", QStringLiteral("A substantially longer project title"));
+    for (const QSize &size : {QSize(360, 800), QSize(800, 360), QSize(2000, 600)}) {
+        window.resize(size);
+        window.contentItem()->setSize(size);
+        rootItem->setSize(size);
+        QTest::qWait(50);
+        renderControl.polishItems();
+        int overflowCount = 0;
+        for (const auto &action : toolbarActions) {
+            QQuickItem *button = page->findChild<QQuickItem *>(action.first);
+            QVERIFY(button);
+            QVariant inMore;
+            QVERIFY(QMetaObject::invokeMethod(page, "editorActionInMore",
+                                             Q_RETURN_ARG(QVariant, inMore), Q_ARG(QVariant, action.first)));
+            QCOMPARE(button->isVisible(), !inMore.toBool());
+            if (inMore.toBool()) {
+                ++overflowCount;
+            } else {
+                const qreal left = button->mapToItem(scroller, QPointF()).x();
+                QVERIFY2(left >= -0.5 && left + button->width() <= scroller->width() + 0.5,
+                         qPrintable(action.first));
+            }
+        }
+        QCOMPARE(overflowButton->isVisible(), overflowCount > 0);
+        for (QQuickItem *button : {filesButton, overflowButton}) {
+            if (button->isVisible()) {
+                const qreal left = button->mapToItem(scroller, QPointF()).x();
+                QVERIFY(left >= -0.5 && left + button->width() <= scroller->width() + 0.5);
+            }
+        }
+        if (size.width() == 360)
+            QVERIFY(overflowCount > 0);
+        if (size.width() == 2000)
+            QCOMPARE(overflowCount, 0);
+        QVERIFY(client.hiddenEditorActions.isEmpty());
+        if (overflowCount > 0) {
+            QVERIFY(QMetaObject::invokeMethod(overflowMenu, "open"));
+            for (const auto &action : toolbarActions) {
+                QQuickItem *button = page->findChild<QQuickItem *>(action.first);
+                QQuickItem *menuItem = page->findChild<QQuickItem *>(action.second);
+                QVERIFY(menuItem);
+                QCOMPARE(menuItem->isVisible(), !button->isVisible());
+            }
+            QVERIFY(QMetaObject::invokeMethod(overflowMenu, "close"));
+        }
+    }
+    client.hiddenEditorActions = QStringList{QStringLiteral("editorSettings")};
+    emit client.hiddenEditorActionsChanged();
+    QVERIFY(!settings->isVisible() && overflowButton->isVisible());
+    window.resize(360, 800);
+    window.contentItem()->setSize(QSizeF(360, 800));
+    rootItem->setSize(QSizeF(360, 800));
+    QTest::qWait(50);
+    window.resize(2000, 600);
+    window.contentItem()->setSize(QSizeF(2000, 600));
+    rootItem->setSize(QSizeF(2000, 600));
+    QTest::qWait(50);
+    QVERIFY(!settings->isVisible() && overflowButton->isVisible());
+    client.hiddenEditorActions.clear();
+    emit client.hiddenEditorActionsChanged();
+    QVERIFY(settings->isVisible() && !overflowButton->isVisible());
+    client.offline = true;
+    emit client.offlineChanged();
+    client.hiddenEditorActions = QStringList{QStringLiteral("projectChat")};
+    emit client.hiddenEditorActionsChanged();
+    QVERIFY(!overflowButton->isVisible());
+    QVERIFY(!page->findChild<QQuickItem *>(QStringLiteral("projectChat"))->isVisible());
+    client.offline = false;
+    emit client.offlineChanged();
+    QVERIFY(overflowButton->isVisible());
+    client.hiddenEditorActions.clear();
+    emit client.hiddenEditorActionsChanged();
+    page->setProperty("projectName", QString());
     QTest::qWait(50);
     renderControl.polishItems();
     QVERIFY(page->property("wideTablet").toBool());
     QVERIFY(settings->isVisible() && settings->isEnabled());
     QVERIFY(settings->property("text").toString().isEmpty());
-    QVERIFY(scroller->property("contentWidth").toReal() > scroller->width());
-
-    const QPointF top = scroller->mapToScene(QPointF(0, 0));
-    for (int i = 0; i < 4; ++i) {
-        const QPoint start = (top + QPointF(700, scroller->height() / 2)).toPoint();
-        const QPoint end = (top + QPointF(100, scroller->height() / 2)).toPoint();
-        QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, start);
-        for (int x = 650; x >= 100; x -= 50)
-            QTest::mouseMove(&window, (top + QPointF(x, scroller->height() / 2)).toPoint(), 10);
-        QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, end);
-        QTest::qWait(50);
-    }
-    QVERIFY(scroller->property("contentX").toReal() > 0);
-    QVERIFY(QMetaObject::invokeMethod(scroller, "cancelFlick"));
+    QCOMPARE(scroller->property("contentWidth").toReal(), scroller->width());
     renderControl.polishItems();
     const QPoint reversoPoint = reverso->mapToScene(
         QPointF(reverso->width() / 2, reverso->height() / 2)).toPoint();
@@ -4411,6 +6048,44 @@ void AutoLoginTests::editorAppBarMouseClicks()
     QVERIFY(aiPopup->isVisible());
     QTest::keyClick(&window, Qt::Key_Escape);
     QVERIFY(!aiPopup->isVisible());
+
+    const QList<QPair<QString, QString>> movedActions = {
+        {QStringLiteral("downloadProjectArchive"), QStringLiteral("moreDownloadProjectArchive")},
+        {QStringLiteral("openCachedPdf"), QStringLiteral("moreOpenCachedPdf")},
+        {QStringLiteral("editorSearch"), QStringLiteral("moreEditorSearch")},
+        {QStringLiteral("projectChat"), QStringLiteral("moreProjectChat")},
+        {QStringLiteral("projectHistory"), QStringLiteral("moreProjectHistory")},
+        {QStringLiteral("projectSharing"), QStringLiteral("moreProjectSharing")},
+        {QStringLiteral("projectComments"), QStringLiteral("moreProjectComments")},
+        {QStringLiteral("editorReverso"), QStringLiteral("moreEditorReverso")},
+        {QStringLiteral("editorWolframAlpha"), QStringLiteral("moreEditorWolframAlpha")},
+        {QStringLiteral("editorSciHub"), QStringLiteral("moreEditorSciHub")},
+        {QStringLiteral("editorKeyboardShortcuts"), QStringLiteral("moreKeyboardShortcuts")},
+        {QStringLiteral("editorSettings"), QStringLiteral("moreEditorSettings")}
+    };
+    for (const auto &action : movedActions)
+        client.hiddenEditorActions.append(action.first);
+    emit client.hiddenEditorActionsChanged();
+    QQuickItem *more = page->findChild<QQuickItem *>(QStringLiteral("editorMoreActions"));
+    QObject *morePopup = page->findChild<QObject *>(QStringLiteral("editorMorePopup"));
+    QQuickItem *moreReverso = page->findChild<QQuickItem *>(QStringLiteral("moreEditorReverso"));
+    QVERIFY(more && morePopup && moreReverso);
+    QVERIFY(more->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(morePopup, "open"));
+    QTRY_VERIFY(moreReverso->isVisible());
+    for (const auto &action : movedActions) {
+        QQuickItem *button = page->findChild<QQuickItem *>(action.first);
+        QQuickItem *menuItem = page->findChild<QQuickItem *>(action.second);
+        QVERIFY2(button && menuItem, qPrintable(action.first));
+        QVERIFY2(!button->isVisible() && menuItem->isVisible(), qPrintable(action.first));
+    }
+    QVERIFY(QMetaObject::invokeMethod(moreReverso, "clicked"));
+    QVERIFY(reversoPopup->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(morePopup, "close"));
+    client.hiddenEditorActions.clear();
+    emit client.hiddenEditorActionsChanged();
+    QVERIFY(reverso->isVisible());
+    QVERIFY(!more->isVisible());
 }
 
 void AutoLoginTests::editorSettingsMouseClick()
@@ -4427,7 +6102,7 @@ void AutoLoginTests::editorSettingsMouseClick()
         import QtQuick 2.0
         import Sailfish.Silica 1.0
         ApplicationWindow {
-            width: 800; height: 600
+            width: 2000; height: 600
             property var editorPage
             property var activePage: pageStack.currentPage
             initialPage: Component { Page {} }
@@ -4439,8 +6114,8 @@ void AutoLoginTests::editorSettingsMouseClick()
     )", base);
     QQuickRenderControl renderControl;
     QQuickWindow window(&renderControl);
-    window.resize(800, 600);
-    window.contentItem()->setSize(QSizeF(800, 600));
+    window.resize(2000, 600);
+    window.contentItem()->setSize(QSizeF(2000, 600));
     QScopedPointer<QObject> root(component.create());
     QVERIFY2(root, qPrintable(component.errorString()));
     QQuickItem *rootItem = qobject_cast<QQuickItem *>(root.data());
@@ -4512,9 +6187,21 @@ void AutoLoginTests::portraitAppBarNavigation()
         QVERIFY(scroller->width() < size.width());
         scroller->setProperty("contentX", scroller->property("contentWidth").toReal() - scroller->width());
         renderControl.polishItems();
-        const QPoint buttonPoint = button->mapToScene(QPointF(button->width() / 2, button->height() / 2)).toPoint();
-        QVERIFY(buttonPoint.x() < scroller->width());
-        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, buttonPoint);
+        if (button->isVisible()) {
+            const QPoint buttonPoint = button->mapToScene(QPointF(button->width() / 2, button->height() / 2)).toPoint();
+            QVERIFY(buttonPoint.x() < scroller->width());
+            QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, buttonPoint);
+        } else {
+            QQuickItem *more = page->findChild<QQuickItem *>(QStringLiteral("editorMoreActions"));
+            QObject *menu = page->findChild<QObject *>(QStringLiteral("editorMorePopup"));
+            QQuickItem *menuItem = page->findChild<QQuickItem *>(QStringLiteral("moreEditorSciHub"));
+            QVERIFY(more && menu && menuItem);
+            const QPoint morePoint = more->mapToScene(QPointF(more->width() / 2, more->height() / 2)).toPoint();
+            QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, morePoint);
+            QVERIFY(menuItem->isVisible());
+            QVERIFY(QMetaObject::invokeMethod(menuItem, "clicked"));
+            QVERIFY(QMetaObject::invokeMethod(menu, "close"));
+        }
         QVERIFY(popup->isVisible());
         QCOMPARE(root->property("activePage").value<QObject *>(), page);
         QVERIFY(QMetaObject::invokeMethod(page, "dismissUtilityPopups"));
@@ -4621,6 +6308,7 @@ void AutoLoginTests::editorSettingsAndZoom()
     QTemporaryDir directory;
     DraftStore drafts(directory.path());
     FakePdfClient client;
+    client.twoPaneLayout = true;
     QQmlEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("overleafClient"), &client);
     engine.rootContext()->setContextProperty(QStringLiteral("draftStore"), &drafts);
@@ -4640,6 +6328,11 @@ void AutoLoginTests::editorSettingsAndZoom()
     emit client.pdfOnLeftChanged();
     QVERIFY(pdf->x() < code->x());
     pageItem->setSize(QSizeF(600, 800));
+    QCOMPARE(code->width(), qobject_cast<QQuickItem *>(code->parentItem())->width());
+    QCOMPARE(code->x(), 0.0);
+    QVERIFY(client.twoPaneLayout);
+    client.twoPaneLayout = false;
+    emit client.twoPaneLayoutChanged();
     QCOMPARE(code->x(), 0.0);
     QCOMPARE(pdf->x(), 0.0);
     QCOMPARE(code->height(), qobject_cast<QQuickItem *>(code->parentItem())->height());
@@ -4685,7 +6378,7 @@ void AutoLoginTests::editorSettingsAndZoom()
     QVERIFY(version && heading && notes);
     QCOMPARE(version->property("text").toString(), QStringLiteral("Abedul ") + QStringLiteral(ABEDUL_VERSION));
     QVERIFY(!heading->property("text").toString().isEmpty());
-    QVERIFY(notes->property("text").toString().contains(QStringLiteral("Reverso")));
+    QVERIFY(notes->property("text").toString().contains(QStringLiteral("Typst")));
     QQuickItem *settingsContent = settingsPage->findChild<QQuickItem *>(QStringLiteral("settingsContent"));
     QVERIFY(settingsContent);
     QList<QQuickItem *> references;
@@ -4693,7 +6386,7 @@ void AutoLoginTests::editorSettingsAndZoom()
         if (item->objectName() == QStringLiteral("aboutReferenceLink"))
             references.append(item);
     }
-    QCOMPARE(references.size(), 5);
+    QCOMPARE(references.size(), 16);
     QVERIFY(references.at(2)->property("url").toString().contains(QStringLiteral("pdfium")));
 
     QQuickItem *settingsItem = qobject_cast<QQuickItem *>(settingsPage.data());
@@ -4702,20 +6395,153 @@ void AutoLoginTests::editorSettingsAndZoom()
     QQuickItem *description = qobject_cast<QQuickItem *>(about);
     QQuickItem *versionItem = qobject_cast<QQuickItem *>(version);
     QQuickItem *flickable = settingsPage->findChild<QQuickItem *>(QStringLiteral("settingsFlickable"));
-    QVERIFY(settingsItem && aboutHeader && icon && description && versionItem && flickable);
+    QQuickItem *layoutOptions = settingsPage->findChild<QQuickItem *>(QStringLiteral("layoutOptions"));
+    QQuickItem *layoutSwitch = settingsItem ? findVisualItem(settingsItem, QStringLiteral("twoPaneLayoutSetting")) : nullptr;
+    QQuickItem *focusedLayout = settingsItem ? findVisualItem(settingsItem, QStringLiteral("focusedLayoutSetting")) : nullptr;
+    QQuickItem *focusedIllustration = focusedLayout ? findVisualItem(focusedLayout, QStringLiteral("layoutIllustration-focusedLayoutSetting")) : nullptr;
+    QQuickItem *twoPaneIllustration = layoutSwitch ? findVisualItem(layoutSwitch, QStringLiteral("layoutIllustration-twoPaneLayoutSetting")) : nullptr;
+    QQuickItem *focusedBadge = focusedLayout ? findVisualItem(focusedLayout, QStringLiteral("layoutPreviewBadge-focusedLayoutSetting")) : nullptr;
+    QQuickItem *focusedPdf = focusedLayout ? findVisualItem(focusedLayout, QStringLiteral("layoutPreviewPdf-focusedLayoutSetting")) : nullptr;
+    QQuickItem *twoPanePdf = layoutSwitch ? findVisualItem(layoutSwitch, QStringLiteral("layoutPreviewPdf-twoPaneLayoutSetting")) : nullptr;
+    QQuickItem *twoPaneEditor = layoutSwitch ? findVisualItem(layoutSwitch, QStringLiteral("layoutPreviewEditor-twoPaneLayoutSetting")) : nullptr;
+    QQuickItem *pdfOnLeftSwitch = settingsPage->findChild<QQuickItem *>(QStringLiteral("pdfOnLeftSetting"));
+    QQuickItem *actionPreviewFrame = settingsPage->findChild<QQuickItem *>(QStringLiteral("editorActionsPreviewFrame"));
+    QQuickItem *actionPreview = settingsPage->findChild<QQuickItem *>(QStringLiteral("editorActionsPreviewScroller"));
+    QVERIFY(settingsItem && aboutHeader && icon && description && versionItem && flickable
+            && layoutOptions && layoutSwitch && focusedLayout && focusedIllustration && twoPaneIllustration
+            && focusedBadge && focusedPdf && twoPanePdf && twoPaneEditor
+            && pdfOnLeftSwitch && actionPreviewFrame && actionPreview);
     settingsItem->setParentItem(settingsWindow.contentItem());
     settingsItem->setVisible(true);
+    settingsItem->setSize(QSizeF(800, 600));
+    QVERIFY(!pdfOnLeftSwitch->isVisible());
+    QVERIFY(layoutSwitch->isVisible() && focusedLayout->isVisible());
+    QVERIFY(focusedLayout->property("selected").toBool());
+    QVERIFY(!layoutSwitch->property("selected").toBool());
+    client.twoPaneLayout = true;
+    emit client.twoPaneLayoutChanged();
+    QVERIFY(pdfOnLeftSwitch->isVisible());
+    QVERIFY(layoutSwitch->isVisible() && focusedLayout->isVisible());
+    QVERIFY(layoutSwitch->property("selected").toBool());
+    QVERIFY(!focusedLayout->property("selected").toBool());
+    QQuickItem *portraitHint = settingsPage->findChild<QQuickItem *>(QStringLiteral("portraitLayoutHint"));
+    QVERIFY(portraitHint);
+    settingsItem->setSize(QSizeF(600, 800));
+    QVERIFY(portraitHint->isVisible());
+    QVERIFY(!layoutOptions->isEnabled());
+    QVERIFY(!layoutSwitch->isEnabled());
+    QVERIFY(!pdfOnLeftSwitch->property("enabled").toBool());
+    QVERIFY(focusedLayout->property("selected").toBool());
+    QVERIFY(!layoutSwitch->property("selected").toBool());
+    QVERIFY(client.twoPaneLayout);
+    settingsItem->setSize(QSizeF(800, 600));
+    QVERIFY(!portraitHint->isVisible());
+    QVERIFY(layoutOptions->isEnabled());
+    QVERIFY(pdfOnLeftSwitch->property("enabled").toBool());
+    QVERIFY(layoutSwitch->property("selected").toBool());
+    for (bool twoPane : {false, true}) {
+        client.twoPaneLayout = twoPane;
+        emit client.twoPaneLayoutChanged();
+        QVERIFY(focusedIllustration->isVisible() && twoPaneIllustration->isVisible());
+        QVERIFY(focusedBadge->isVisible() && !focusedPdf->isVisible() && twoPanePdf->isVisible());
+    }
+    for (bool pdfOnLeft : {false, true}) {
+        client.pdfOnLeft = pdfOnLeft;
+        emit client.pdfOnLeftChanged();
+        QCOMPARE(twoPanePdf->x() < twoPaneEditor->x(), pdfOnLeft);
+    }
+    QQuickItem *focusedTitle = findVisualItem(focusedLayout, QStringLiteral("layoutOptionTitle-focusedLayoutSetting"));
+    QQuickItem *twoPaneTitle = findVisualItem(layoutSwitch, QStringLiteral("layoutOptionTitle-twoPaneLayoutSetting"));
+    QVERIFY(focusedTitle && twoPaneTitle);
+    QCOMPARE(focusedTitle->property("text").toString(), QStringLiteral("Focused"));
+    QCOMPARE(twoPaneTitle->property("text").toString(), QStringLiteral("Two-pane"));
+    pageItem->setSize(QSizeF(800, 600));
+    settingsItem->setSize(QSizeF(800, 600));
+    settingsWindow.resize(800, 600);
+    settingsWindow.contentItem()->setSize(QSizeF(800, 600));
+    settingsRenderControl.polishItems();
+    const QStringList customizableActions = {
+        QStringLiteral("downloadProjectArchive"), QStringLiteral("openCachedPdf"),
+        QStringLiteral("editorSearch"), QStringLiteral("projectChat"),
+        QStringLiteral("projectHistory"), QStringLiteral("projectSharing"),
+        QStringLiteral("projectComments"), QStringLiteral("editorReverso"),
+        QStringLiteral("editorWolframAlpha"), QStringLiteral("editorSciHub"),
+        QStringLiteral("editorAiAssistant"), QStringLiteral("editorKeyboardShortcuts"),
+        QStringLiteral("editorSettings")
+    };
+    for (const QString &name : customizableActions) {
+        QQuickItem *button = page->findChild<QQuickItem *>(name);
+        QQuickItem *preview = findVisualItem(actionPreview, QStringLiteral("preview-") + name);
+        QVERIFY2(button && preview, qPrintable(name));
+        const qreal desiredX = actionPreview->property("contentX").toReal()
+                + preview->mapToItem(actionPreview, QPointF(preview->width() / 2, 0)).x()
+                - actionPreview->width() / 2;
+        const qreal maxX = actionPreview->property("contentWidth").toReal() - actionPreview->width();
+        actionPreview->setProperty("contentX", qMax(qreal(0), qMin(desiredX, maxX)));
+        QCoreApplication::processEvents();
+        const qreal shownOpacity = preview->opacity();
+        QVERIFY(shownOpacity > 0);
+        QVERIFY(QMetaObject::invokeMethod(settingsPage.data(), "toggleEditorAction",
+                                          Q_ARG(QVariant, name)));
+        QVERIFY(client.hiddenEditorActions.contains(name));
+        QVERIFY(preview->opacity() < shownOpacity);
+        QVERIFY(!button->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(settingsPage.data(), "toggleEditorAction",
+                                          Q_ARG(QVariant, name)));
+        QVERIFY(!client.hiddenEditorActions.contains(name));
+        QCOMPARE(client.editorActionPriority.first(), name);
+        QCOMPARE(preview->opacity(), shownOpacity);
+    }
+    pageItem->setSize(QSizeF(800, 600));
+    for (const QString &name : {QStringLiteral("downloadProjectArchive"), QStringLiteral("editorSearch")}) {
+        QVERIFY(QMetaObject::invokeMethod(settingsPage.data(), "toggleEditorAction", Q_ARG(QVariant, name)));
+        QVERIFY(QMetaObject::invokeMethod(settingsPage.data(), "toggleEditorAction", Q_ARG(QVariant, name)));
+        QVariant onToolbar;
+        QVERIFY(QMetaObject::invokeMethod(page.data(), "editorActionOnToolbar",
+                                          Q_RETURN_ARG(QVariant, onToolbar), Q_ARG(QVariant, name)));
+        QVERIFY(onToolbar.toBool());
+    }
     const QUrl iconUrl = icon->property("source").toUrl();
     const QImage aboutImage(iconUrl.toLocalFile());
     QVERIFY(!aboutImage.isNull());
     QCOMPARE(aboutImage.pixelColor(0, 0).alpha(), 0);
     QVERIFY(aboutImage.pixelColor(aboutImage.width() / 2, aboutImage.height() / 2).alpha() > 0);
-    for (const QSizeF size : { QSizeF(360, 800), QSizeF(800, 360) }) {
+    for (const QSizeF size : { QSizeF(360, 800), QSizeF(800, 360), QSizeF(1200, 600) }) {
         settingsItem->setSize(size);
         settingsWindow.resize(size.toSize());
         settingsWindow.contentItem()->setSize(size);
         QCoreApplication::processEvents();
         settingsRenderControl.polishItems();
+        QCOMPARE(layoutOptions->width(), size.width());
+        QVERIFY(focusedIllustration->width() > 0 && twoPaneIllustration->width() > 0);
+        QVERIFY(focusedIllustration->height() > 0 && twoPaneIllustration->height() > 0);
+        const int columns = layoutOptions->property("columns").toInt();
+        if (size.width() == 360)
+            QCOMPARE(columns, 1);
+        if (size.width() == 1200)
+            QCOMPARE(columns, 2);
+        if (columns == 2) {
+            QVERIFY(layoutSwitch->x() >= focusedLayout->x() + focusedLayout->width());
+            QCOMPARE(layoutSwitch->y(), focusedLayout->y());
+        } else {
+            QCOMPARE(layoutSwitch->x(), focusedLayout->x());
+            QVERIFY(layoutSwitch->y() >= focusedLayout->y() + focusedLayout->height());
+        }
+        if (size.width() == 360) {
+            QQuickItem *preview = findVisualItem(actionPreview, QStringLiteral("preview-projectSharing"));
+            QVERIFY(preview);
+            const qreal center = actionPreview->property("contentX").toReal()
+                    + preview->mapToItem(actionPreview, QPointF(preview->width() / 2, 0)).x();
+            actionPreview->setProperty("contentX", center - preview->width() / 2);
+            QCOMPARE(preview->opacity(), qreal(1));
+            actionPreview->setProperty("contentX", center);
+            QVERIFY(preview->opacity() > 0 && preview->opacity() < 1);
+        }
+        QVERIFY(layoutSwitch->width() <= size.width());
+        QVERIFY(focusedLayout->width() <= size.width());
+        QVERIFY(focusedTitle->width() > 0 && twoPaneTitle->width() > 0);
+        QVERIFY(qAbs(actionPreviewFrame->x() * 2 + actionPreviewFrame->width() - size.width()) < 1.0);
+        QVERIFY(actionPreviewFrame->width() <= size.width());
         const QPointF iconPos = icon->mapToItem(aboutHeader, QPointF());
         const QPointF descriptionPos = description->mapToItem(aboutHeader, QPointF());
         const QPointF versionPos = versionItem->mapToItem(aboutHeader, QPointF());
@@ -4727,6 +6553,80 @@ void AutoLoginTests::editorSettingsAndZoom()
         QVERIFY(flickable->property("contentHeight").toReal() > size.height());
         QVERIFY(flickable->setProperty("contentY", flickable->property("contentHeight").toReal() - size.height()));
         QVERIFY(flickable->property("contentY").toReal() > 0);
+    }
+    settingsItem->setSize(QSizeF(2000, 600));
+    settingsWindow.resize(2000, 600);
+    settingsWindow.contentItem()->setSize(QSizeF(2000, 600));
+    QCoreApplication::processEvents();
+    settingsRenderControl.polishItems();
+    QVERIFY(!actionPreview->property("interactive").toBool());
+    QCOMPARE(actionPreviewFrame->width(), actionPreview->property("contentWidth").toReal());
+    QQuickItem *firstPreview = findVisualItem(actionPreview, QStringLiteral("preview-downloadProjectArchive"));
+    QQuickItem *lastPreview = findVisualItem(actionPreview, QStringLiteral("preview-editorSettings"));
+    QVERIFY(firstPreview && lastPreview);
+    QVERIFY(firstPreview->mapToItem(actionPreview, QPointF()).x() >= 0);
+    QVERIFY(lastPreview->mapToItem(actionPreview, QPointF()).x() + lastPreview->width() <= actionPreview->width());
+    settingsItem->setVisible(false);
+    QQmlComponent interactiveSettings(&engine);
+    interactiveSettings.setData(R"(
+        import QtQuick 2.0
+        import Sailfish.Silica 1.0
+        ApplicationWindow {
+            initialPage: Component { SettingsPage {} }
+            property var settingsPage: pageStack.currentPage
+        }
+    )", base);
+    QScopedPointer<QObject> settingsRoot(interactiveSettings.create());
+    QVERIFY2(settingsRoot, qPrintable(interactiveSettings.errorString()));
+    QQuickItem *settingsRootItem = qobject_cast<QQuickItem *>(settingsRoot.data());
+    QVERIFY(settingsRootItem);
+    settingsRootItem->setParentItem(settingsWindow.contentItem());
+    QObject *activeSettings = settingsRoot->property("settingsPage").value<QObject *>();
+    QVERIFY(activeSettings);
+    QQuickItem *activeFlickable = activeSettings->findChild<QQuickItem *>(QStringLiteral("settingsFlickable"));
+    QQuickItem *activeContent = activeSettings->findChild<QQuickItem *>(QStringLiteral("settingsContent"));
+    QQuickItem *activeFrame = activeSettings->findChild<QQuickItem *>(QStringLiteral("editorActionsPreviewFrame"));
+    QQuickItem *activePreview = activeSettings->findChild<QQuickItem *>(QStringLiteral("editorActionsPreviewScroller"));
+    QQuickItem *previous = activeSettings->findChild<QQuickItem *>(QStringLiteral("editorActionsPreviewPrevious"));
+    QQuickItem *next = activeSettings->findChild<QQuickItem *>(QStringLiteral("editorActionsPreviewNext"));
+    QVERIFY(activeFlickable && activeContent && activeFrame && activePreview && previous && next);
+    for (const QSize size : {QSize(360, 800), QSize(800, 360)}) {
+        settingsWindow.resize(size);
+        settingsWindow.contentItem()->setSize(size);
+        settingsRootItem->setSize(size);
+        QTest::qWait(100);
+        settingsRenderControl.polishItems();
+        activeFlickable->setProperty("contentY", activeFrame->mapToItem(activeContent, QPointF()).y());
+        activePreview->setProperty("contentX", activePreview->property("contentWidth").toReal() - activePreview->width());
+        QCoreApplication::processEvents();
+        settingsRenderControl.polishItems();
+        for (int i = 0; i < 20 && previous->property("enabled").toBool(); ++i) {
+            const qreal before = activePreview->property("contentX").toReal();
+            const QPoint point = previous->mapToScene(QPointF(previous->width() / 2, previous->height() / 2)).toPoint();
+            QTest::mouseClick(&settingsWindow, Qt::LeftButton, Qt::NoModifier, point);
+            QCoreApplication::processEvents();
+            QVERIFY(activePreview->property("contentX").toReal() < before);
+        }
+        QVERIFY(!previous->property("enabled").toBool());
+        for (const QString &name : {QStringLiteral("downloadProjectArchive"), QStringLiteral("editorSearch")}) {
+            QQuickItem *preview = findVisualItem(activePreview, QStringLiteral("preview-") + name);
+            QVERIFY(preview);
+            while (preview->mapToItem(activePreview, QPointF()).x() + preview->width() > activePreview->width()) {
+                QVERIFY(next->property("enabled").toBool());
+                const qreal before = activePreview->property("contentX").toReal();
+                const QPoint point = next->mapToScene(QPointF(next->width() / 2, next->height() / 2)).toPoint();
+                QTest::mouseClick(&settingsWindow, Qt::LeftButton, Qt::NoModifier, point);
+                QCoreApplication::processEvents();
+                QVERIFY(activePreview->property("contentX").toReal() > before);
+            }
+            const QPoint point = preview->mapToScene(QPointF(preview->width() / 2, preview->height() / 2)).toPoint();
+            QTest::mouseClick(&settingsWindow, Qt::LeftButton, Qt::NoModifier, point);
+            QCoreApplication::processEvents();
+            QVERIFY(client.hiddenEditorActions.contains(name));
+            QTest::mouseClick(&settingsWindow, Qt::LeftButton, Qt::NoModifier, point);
+            QCoreApplication::processEvents();
+            QVERIFY(!client.hiddenEditorActions.contains(name));
+        }
     }
 }
 
@@ -4781,23 +6681,9 @@ void AutoLoginTests::portraitPdfNavigation()
     QVERIFY(editorAppBar && editorCompile && editorOpenPdf && editorFiles && editorMore && editorSpacer);
     QVERIFY(pdfAppBar && pdfActionsSpacer && pdfCompile && pdfOpenExternal);
     QVERIFY(!editorPage->property("wideTablet").toBool());
-    QVERIFY(editorPage->property("editorActionsInMore").toBool());
-    QVERIFY(!editorCompile->property("visible").toBool());
-    QVERIFY(!editorOpenPdf->property("visible").toBool());
     QVERIFY(editorFiles->property("visible").toBool());
     QVERIFY(editorMore->property("visible").toBool());
     QVERIFY(editorSpacer->property("visible").toBool());
-    for (const QString &name : {
-             QStringLiteral("downloadProjectArchive"), QStringLiteral("editorSearch"),
-             QStringLiteral("projectChat"), QStringLiteral("projectHistory"),
-             QStringLiteral("projectSharing"), QStringLiteral("projectComments"),
-             QStringLiteral("editorAiAssistant"), QStringLiteral("editorKeyboardShortcuts"),
-             QStringLiteral("editorSettings")
-         }) {
-        QQuickItem *action = editorPage->findChild<QQuickItem *>(name);
-        QVERIFY(action);
-        QVERIFY2(!action->property("visible").toBool(), qPrintable(name));
-    }
     QVERIFY(editorPage->findChild<QObject *>(QStringLiteral("editorMorePopup")));
     QVERIFY(editorPage->findChild<QObject *>(QStringLiteral("moreKeyboardShortcuts")));
     QQuickItem *moreShortcutList = editorPage->findChild<QQuickItem *>(
@@ -4817,17 +6703,17 @@ void AutoLoginTests::portraitPdfNavigation()
     QTRY_COMPARE(window->property("activePage").value<QObject *>(), editorPage);
     QVERIFY(QMetaObject::invokeMethod(window.data(), "forward"));
     QTRY_COMPARE(window->property("activePage").value<QObject *>(), pdfPage);
+    client.twoPaneLayout = true;
+    emit client.twoPaneLayoutChanged();
+    QCOMPARE(window->property("activePage").value<QObject *>(), pdfPage);
+    QVERIFY(editorPage->property("attachedPdfPage").value<QObject *>());
     window->setProperty("width", 900);
     window->setProperty("height", 600);
     qobject_cast<QQuickItem *>(editorPage)->setSize(QSizeF(900, 600));
-    qobject_cast<QQuickItem *>(pdfPage)->setSize(QSizeF(900, 600));
     editorPage->setProperty("largeScreen", true);
-    QVERIFY(editorPage->property("wideTablet").toBool());
-    QVERIFY(!editorPage->property("editorActionsInMore").toBool());
-    QVERIFY(!editorMore->property("visible").toBool());
     QTRY_COMPARE(window->property("activePage").value<QObject *>(), editorPage);
-    QVERIFY(editorCompile->property("visible").toBool());
-    QVERIFY(editorOpenPdf->property("visible").toBool());
+    QTRY_VERIFY(!editorPage->property("attachedPdfPage").value<QObject *>());
+    QVERIFY(editorPage->property("wideTablet").toBool());
     QTRY_VERIFY(!editorPage->property("forwardNavigation").toBool());
     QQuickItem *panes = editorPage->findChild<QQuickItem *>(QStringLiteral("editorPanes"));
     QVERIFY(pdf && panes);
@@ -4836,62 +6722,41 @@ void AutoLoginTests::portraitPdfNavigation()
     window->setProperty("width", 600);
     window->setProperty("height", 800);
     qobject_cast<QQuickItem *>(editorPage)->setSize(QSizeF(600, 800));
-    qobject_cast<QQuickItem *>(pdfPage)->setSize(QSizeF(600, 800));
+    QTRY_VERIFY(editorPage->property("attachedPdfPage").value<QObject *>());
+    QVERIFY(editorPage->property("forwardNavigation").toBool());
+    QVERIFY(client.twoPaneLayout);
     QVERIFY(!editorPage->property("wideTablet").toBool());
-    QVERIFY(editorPage->property("editorActionsInMore").toBool());
     QVERIFY(editorMore->property("visible").toBool());
-    QVERIFY(!editorCompile->property("visible").toBool());
-    QVERIFY(!editorOpenPdf->property("visible").toBool());
-    for (const QString &name : {
-             QStringLiteral("downloadProjectArchive"), QStringLiteral("editorSearch"),
-             QStringLiteral("projectChat"), QStringLiteral("projectHistory"),
-             QStringLiteral("projectSharing"), QStringLiteral("projectComments"),
-             QStringLiteral("editorAiAssistant"), QStringLiteral("editorKeyboardShortcuts"),
-             QStringLiteral("editorSettings")
-         }) {
-        QQuickItem *action = editorPage->findChild<QQuickItem *>(name);
-        QVERIFY(action);
-        QVERIFY2(!action->property("visible").toBool(), qPrintable(name));
-    }
 
     window->setProperty("width", 900);
     window->setProperty("height", 600);
     qobject_cast<QQuickItem *>(editorPage)->setSize(QSizeF(900, 600));
-    qobject_cast<QQuickItem *>(pdfPage)->setSize(QSizeF(900, 600));
     editorPage->setProperty("largeScreen", false);
     QVERIFY(!editorPage->property("wideTablet").toBool());
-    QVERIFY(editorPage->property("editorActionsInMore").toBool());
     QVERIFY(editorMore->property("visible").toBool());
-    QVERIFY(!editorCompile->property("visible").toBool());
-    QVERIFY(!editorOpenPdf->property("visible").toBool());
-    for (const QString &name : {
-             QStringLiteral("downloadProjectArchive"), QStringLiteral("editorSearch"),
-             QStringLiteral("projectChat"), QStringLiteral("projectHistory"),
-             QStringLiteral("projectSharing"), QStringLiteral("projectComments"),
-             QStringLiteral("editorAiAssistant"), QStringLiteral("editorKeyboardShortcuts"),
-             QStringLiteral("editorSettings")
-         }) {
-        QQuickItem *action = editorPage->findChild<QQuickItem *>(name);
-        QVERIFY(action);
-        QVERIFY2(!action->property("visible").toBool(), qPrintable(name));
-    }
+    QTRY_VERIFY(!editorPage->property("attachedPdfPage").value<QObject *>());
+    QCOMPARE(pdf->parentItem(), panes);
+    client.twoPaneLayout = false;
+    emit client.twoPaneLayoutChanged();
     QTRY_VERIFY(editorPage->property("attachedPdfPage").value<QObject *>());
     QObject *landscapePhonePdfPage = editorPage->property("attachedPdfPage").value<QObject *>();
+    editorPage->setProperty("largeScreen", true);
+    QVERIFY(editorPage->property("wideTablet").toBool());
     QVERIFY(QMetaObject::invokeMethod(window.data(), "forward"));
     QTRY_COMPARE(window->property("activePage").value<QObject *>(), landscapePhonePdfPage);
     QQuickItem *landscapePhonePdfAppBar = landscapePhonePdfPage->findChild<QQuickItem *>(
         QStringLiteral("pdfPageAppBar"));
     QVERIFY(landscapePhonePdfAppBar);
     QVERIFY(landscapePhonePdfAppBar->property("visible").toBool());
+    editorPage->setProperty("largeScreen", false);
     QVERIFY(QMetaObject::invokeMethod(window.data(), "back"));
     QTRY_COMPARE(window->property("activePage").value<QObject *>(), editorPage);
 
     window->setProperty("width", 360);
     window->setProperty("height", 800);
     qobject_cast<QQuickItem *>(editorPage)->setSize(QSizeF(360, 800));
-    qobject_cast<QQuickItem *>(pdfPage)->setSize(QSizeF(360, 800));
+    qobject_cast<QQuickItem *>(landscapePhonePdfPage)->setSize(QSizeF(360, 800));
     QVERIFY(!editorPage->property("wideTablet").toBool());
-    QVERIFY(editorPage->property("editorActionsInMore").toBool());
     QTRY_VERIFY(editorPage->property("forwardNavigation").toBool());
 }
 
@@ -4908,41 +6773,116 @@ void AutoLoginTests::settingsPersistAcrossClients()
     QCoreApplication::setApplicationName(QStringLiteral("SettingsTest"));
     {
         OverleafClient first;
+        QCOMPARE(first.twoPaneLayout(), false);
+        first.applyDefaultTwoPaneLayout(false);
+        QCOMPARE(first.twoPaneLayout(), false);
+        first.applyDefaultTwoPaneLayout(true);
+        QCOMPARE(first.twoPaneLayout(), true);
+        QVERIFY(!QSettings().contains(QStringLiteral("twoPaneLayout")));
+        first.setTwoPaneLayout(true);
+        first.setHiddenEditorActions({QStringLiteral("editorReverso"), QStringLiteral("editorSettings")});
+        first.setEditorActionPriority({QStringLiteral("editorSearch"), QStringLiteral("downloadProjectArchive")});
         first.setPdfOnLeft(true);
         first.setEditorFontScale(130);
         for (int i = 0; i < 6; ++i)
             first.recordCompletionHintShown();
         OverleafClient second;
+        second.applyDefaultTwoPaneLayout(false);
+        QCOMPARE(second.twoPaneLayout(), true);
+        QCOMPARE(second.hiddenEditorActions(), QStringList({QStringLiteral("editorReverso"),
+                                                            QStringLiteral("editorSettings")}));
+        QCOMPARE(second.editorActionPriority(), QStringList({QStringLiteral("editorSearch"),
+                                                            QStringLiteral("downloadProjectArchive")}));
         QCOMPARE(second.pdfOnLeft(), true);
         QCOMPARE(second.editorFontScale(), 130);
         QCOMPARE(second.completionHintCount(), 5);
+        second.setTwoPaneLayout(false);
+        second.setHiddenEditorActions({QStringLiteral("editorSettings")});
+        OverleafClient third;
+        third.applyDefaultTwoPaneLayout(true);
+        QCOMPARE(third.twoPaneLayout(), false);
+        QCOMPARE(third.hiddenEditorActions(), QStringList({QStringLiteral("editorSettings")}));
+        QCOMPARE(third.pdfOnLeft(), true);
     }
     QCoreApplication::setOrganizationName(oldOrg);
     QCoreApplication::setApplicationName(oldApp);
     QSettings::setDefaultFormat(oldFormat);
 }
 
+void AutoLoginTests::changesServerFromProjects_data()
+{
+    QTest::addColumn<QSize>("size");
+    QTest::addColumn<bool>("cached");
+    for (const QSize &size : {QSize(600, 800), QSize(800, 600)}) {
+        for (bool cached : {false, true}) {
+            const QByteArray name = QByteArray::number(size.width())
+                    + (cached ? "-cached" : "-online");
+            QTest::newRow(name.constData()) << size << cached;
+        }
+    }
+}
+
 void AutoLoginTests::changesServerFromProjects()
 {
+    QFETCH(QSize, size);
+    QFETCH(bool, cached);
     FakeProjectClient client;
-    FakePageStack stack;
+    client.offline = cached;
+    client.projectsCached = cached;
     QTemporaryDir directory;
     DraftStore drafts(directory.path());
     QQmlEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("overleafClient"), &client);
-    engine.rootContext()->setContextProperty(QStringLiteral("pageStack"), &stack);
     engine.rootContext()->setContextProperty(QStringLiteral("draftStore"), &drafts);
     const QUrl base = QUrl::fromLocalFile(QStringLiteral(AUTO_LOGIN_QML_PATH));
-    QQmlComponent component(&engine, base.resolved(QUrl(QStringLiteral("ProjectsPage.qml"))));
-    QVERIFY2(component.isReady(), qPrintable(component.errorString()));
-    QScopedPointer<QObject> page(component.create());
-    QVERIFY2(page, qPrintable(component.errorString()));
-    QObject *menu = page->findChild<QObject *>(QStringLiteral("changeServer"));
-    QVERIFY(menu);
+    QQmlComponent component(&engine);
+    component.setData(R"(
+        import QtQuick 2.0
+        import Sailfish.Silica 1.0
+        ApplicationWindow {
+            property var projectsPage
+            property var activePage: pageStack.currentPage
+            initialPage: Component { Page { objectName: "serverPage" } }
+            function openProjects() {
+                projectsPage = pageStack.push(Qt.resolvedUrl("ProjectsPage.qml"), {}, PageStackAction.Immediate)
+            }
+            function back() { pageStack.navigateBack(PageStackAction.Immediate) }
+        }
+    )", base);
+    QQuickRenderControl renderControl;
+    QQuickWindow window(&renderControl);
+    window.resize(size);
+    QScopedPointer<QObject> object(component.create());
+    QVERIFY2(object, qPrintable(component.errorString()));
+    auto *root = qobject_cast<QQuickItem *>(object.data());
+    QVERIFY(root);
+    root->setParentItem(window.contentItem());
+    root->setSize(size);
+    QObject *servers = root->property("activePage").value<QObject *>();
+    QVERIFY(servers);
+    QCOMPARE(servers->objectName(), QStringLiteral("serverPage"));
+    QVERIFY(QMetaObject::invokeMethod(root, "openProjects"));
+    QObject *page = root->property("projectsPage").value<QObject *>();
+    QVERIFY(page);
+    QTRY_COMPARE(root->property("activePage").value<QObject *>(), page);
+    QVERIFY(page->property("backNavigation").toBool());
+    QVERIFY(QMetaObject::invokeMethod(root, "back"));
+    QTRY_COMPARE(root->property("activePage").value<QObject *>(), servers);
+    QVERIFY(client.authenticated);
+    QCOMPARE(client.userId, QStringLiteral("user"));
+    QCOMPARE(client.offline, cached);
+
+    QVERIFY(QMetaObject::invokeMethod(root, "openProjects"));
+    page = root->property("projectsPage").value<QObject *>();
+    QVERIFY(page);
+    QTRY_COMPARE(root->property("activePage").value<QObject *>(), page);
+    QObject *button = page->findChild<QObject *>(QStringLiteral("changeServer"));
+    QVERIFY(button);
     void *mouseEvent = nullptr;
-    QVERIFY(QMetaObject::invokeMethod(menu, "clicked",
+    QVERIFY(QMetaObject::invokeMethod(button, "clicked",
                                       QGenericArgument("QQuickMouseEvent*", &mouseEvent)));
-    QCOMPARE(stack.pops, 1);
+    QTRY_COMPARE(root->property("activePage").value<QObject *>(), servers);
+    QVERIFY(client.authenticated);
 }
 
 void AutoLoginTests::restoresLastProjectNavigation()

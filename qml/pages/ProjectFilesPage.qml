@@ -19,6 +19,11 @@ Page {
     property var uploadCurrent: null
     property string refreshUploadedFile: ""
     property bool pullRefreshPending: false
+    property var initialImport: null
+    property var initialImportPage: null
+    property bool initialImportPending: initialImport !== null
+    property bool initialImportActive: false
+    property bool initialImportUploaded: false
     backNavigation: !overleafClient.sourceBusy && !pendingFileOperation && !uploadCurrent
 
     function refreshFromPull() {
@@ -32,6 +37,67 @@ Page {
         pullRefreshPending = true
         refreshStartTimer.restart()
     }
+
+    function finishInitialImport(success, message, importedPath) {
+        if (!initialImportPending && !initialImportActive)
+            return
+        initialImportPending = false
+        initialImportActive = false
+        var target = initialImportPage
+        initialImportPage = null
+        if (target && typeof target.cloudProjectFileImportFinished === "function")
+            target.cloudProjectFileImportFinished(success, message, importedPath || "")
+    }
+
+    function uniqueInitialImportName(name) {
+        var existing = overleafClient.projectFiles || []
+        var dot = name.lastIndexOf(".")
+        var base = dot > 0 ? name.substring(0, dot) : name
+        var extension = dot > 0 ? name.substring(dot) : ""
+        for (var suffix = 1; suffix <= 10000; ++suffix) {
+            var candidate = suffix === 1 ? name : base + " (" + suffix + ")" + extension
+            var wanted = joinPath(directory, candidate)
+            var found = false
+            for (var i = 0; i < existing.length; ++i) {
+                var existingPath = existing[i].path || ""
+                if (!existingPath.length)
+                    continue
+                var path = existingPath.charAt(0) === "/" ? existingPath : "/" + existingPath
+                if (path === wanted) {
+                    found = true
+                    break
+                }
+            }
+            if (!found)
+                return candidate
+        }
+        return ""
+    }
+
+    function startInitialImport() {
+        if (!initialImportPending || overleafClient.filesBusy || overleafClient.sourceBusy)
+            return
+        if (overleafClient.filesError.length) {
+            finishInitialImport(false, overleafClient.filesError)
+            return
+        }
+        if (initialImport.noOverwrite) {
+            var availableName = uniqueInitialImportName(initialImport.name)
+            if (!availableName.length) {
+                finishInitialImport(false, qsTr("Could not find an available Python file name."))
+                return
+            }
+            initialImport = { "name": availableName, "url": initialImport.url, "noOverwrite": true }
+        }
+        initialImportPending = false
+        initialImportActive = true
+        initialImportUploaded = false
+        uploadSelected([initialImport])
+        if (!uploadCurrent && !uploadQueue.length)
+            finishInitialImport(false, externalError.length
+                                ? externalError : qsTr("Could not start the TeX file import."))
+    }
+
     function finishPullRefresh() {
         if (pullRefreshPending && !overleafClient.filesBusy) {
             pullRefreshPending = false
@@ -48,6 +114,14 @@ Page {
         return (dir === "/" ? "/" : dir + "/") + name
     }
 
+    function createEntity(name, type) {
+        externalError = ""
+        var path = joinPath(directory, name)
+        if (!canChange(path, type, path, false))
+            return
+        overleafClient.createProjectEntity(projectId, directory, type, name)
+    }
+
     function affectsFile(path, type, file) {
         return file.length > 0 && (file === path || (type === "folder" && file.indexOf(path + "/") === 0))
     }
@@ -60,16 +134,17 @@ Page {
         }
         var files = overleafClient.projectFiles
         var paths = []
-        if (type === "doc")
+        if (type === "doc" || (type === "file" && /\.(py|bib)$/i.test(path)))
             paths.push(path)
         if (type === "folder") {
             for (var i = 0; i < files.length; ++i) {
                 var filePath = files[i].path.charAt(0) === "/" ? files[i].path : "/" + files[i].path
-                if (files[i].type === "doc" && filePath.indexOf(path + "/") === 0)
+                if ((files[i].type === "doc" || /\.(py|bib)$/i.test(filePath))
+                        && filePath.indexOf(path + "/") === 0)
                     paths.push(filePath)
             }
         }
-        if (newPath && type === "doc")
+        if (newPath && (type === "doc" || (type === "file" && /\.(py|bib)$/i.test(newPath))))
             paths.push(newPath)
         if (newPath && type === "folder") {
             var n = paths.length
@@ -129,6 +204,9 @@ Page {
             if (operation.action === "uploadReplace")
                 overleafClient.overwriteProjectFile(projectId, parent.length ? parent : "/",
                                                     operation.url, operation.name, operation.type)
+            else if (initialImportActive && initialImport && initialImport.noOverwrite)
+                overleafClient.uploadProjectFileAs(projectId, parent.length ? parent : "/",
+                                                   operation.url, uploadCurrent.name)
             else
                 overleafClient.uploadProjectFile(projectId, parent.length ? parent : "/", operation.url)
         }
@@ -149,6 +227,8 @@ Page {
         if (externalError.length) {
             uploadCurrent = null
             uploadQueue = []
+            if (initialImportActive)
+                finishInitialImport(false, externalError)
             return
         }
         if (refreshUploadedFile.length) {
@@ -158,6 +238,8 @@ Page {
                 uploadCurrent = null
                 uploadQueue = []
                 externalError = qsTr("Could not reopen the replaced document.")
+                if (initialImportActive)
+                    finishInitialImport(false, qsTr("The TeX file was uploaded, but the open document could not be refreshed."))
                 return
             }
             uploadTimer.restart()
@@ -165,6 +247,8 @@ Page {
         }
         if (!uploadQueue.length) {
             uploadCurrent = null
+            if (initialImportActive)
+                finishInitialImport(true, "")
             return
         }
         var files = uploadQueue.slice(0)
@@ -174,6 +258,8 @@ Page {
         if (externalError.length) {
             uploadCurrent = null
             uploadQueue = []
+            if (initialImportActive)
+                finishInitialImport(false, externalError)
         }
     }
 
@@ -186,14 +272,25 @@ Page {
                 "projectId": projectId, "projectName": projectName,
                 "editorPage": editorPage, "directory": item.path, "ownsFiles": false
             })
-        else if (item.type === "file")
-            overleafClient.openProjectFileExternally(projectId, item.path)
-        else if (item.type === "doc" && editorPage.openProjectFile(item.path))
+        else if (item.type === "file") {
+            if (/\.(py|bib)$/i.test(item.path)) {
+                if (editorPage.openProjectFile(item.path))
+                    pageStack.pop(editorPage)
+            } else {
+                overleafClient.openProjectFileExternally(projectId, item.path)
+            }
+        } else if (item.type === "doc" && editorPage.openProjectFile(item.path)) {
             pageStack.pop(editorPage)
+        }
     }
 
     Component.onCompleted: if (ownsFiles) overleafClient.loadProjectFiles(projectId)
-    Component.onDestruction: if (ownsFiles) overleafClient.closeProjectFiles()
+    Component.onDestruction: {
+        if (initialImportPending || initialImportActive)
+            finishInitialImport(false, qsTr("TeX file import was cancelled."))
+        if (ownsFiles)
+            overleafClient.closeProjectFiles()
+    }
 
     Connections {
         target: overleafClient
@@ -211,6 +308,8 @@ Page {
             else if (!page.treeLoaded)
                 treeTimer.restart()
         }
+        onProjectFilesChanged: if (page.initialImportPending && !overleafClient.filesBusy)
+                                   initialImportTimer.restart()
         onExternalFileReady: {
             if (page.status !== PageStatus.Active)
                 return
@@ -228,12 +327,16 @@ Page {
                 page.uploadCurrent = null
                 page.externalError = draftStore.error.length ? draftStore.error
                                      : qsTr("The open document changed while saving. Try again.")
+                if (page.initialImportActive)
+                    page.finishInitialImport(false, page.externalError)
                 return
             }
             if (!page.canChange(operation.path, operation.type, operation.newPath, true)) {
                 page.pendingFileOperation = null
                 page.uploadQueue = []
                 page.uploadCurrent = null
+                if (page.initialImportActive)
+                    page.finishInitialImport(false, page.externalError)
                 return
             }
             page.runPendingFileOperation()
@@ -244,30 +347,60 @@ Page {
                 page.externalError = overleafClient.sourceError
                 page.uploadQueue = []
                 page.uploadCurrent = null
+                if (page.initialImportActive)
+                    page.finishInitialImport(false, page.externalError)
             } else if (page.uploadCurrent && !overleafClient.sourceBusy && overleafClient.sourceError.length) {
                 page.uploadQueue = []
                 page.uploadCurrent = null
-                page.externalError = overleafClient.sourceError
+                page.externalError = page.initialImportUploaded
+                        ? qsTr("The TeX file was uploaded, but the open document could not be refreshed: %1")
+                          .arg(overleafClient.sourceError)
+                        : overleafClient.sourceError
+                if (page.initialImportActive)
+                    page.finishInitialImport(false, page.externalError)
             }
         }
         onFilesErrorChanged: {
+            if (page.initialImportPending && overleafClient.filesError.length) {
+                page.finishInitialImport(false, overleafClient.filesError)
+                return
+            }
             if (page.uploadCurrent && overleafClient.filesError.length) {
                 page.uploadQueue = []
                 page.uploadCurrent = null
+                if (page.initialImportActive)
+                    page.finishInitialImport(false, page.initialImportUploaded
+                        ? qsTr("The TeX file was uploaded, but the project file list could not be refreshed: %1")
+                          .arg(overleafClient.filesError)
+                        : overleafClient.filesError)
             }
         }
         onProjectFileOverwriteRequested: {
             if (!page.uploadCurrent)
                 return
+            if (page.initialImportActive && page.initialImport && page.initialImport.noOverwrite) {
+                page.uploadQueue = []
+                page.uploadCurrent = null
+                page.finishInitialImport(false, qsTr("An item with this name already exists."))
+                return
+            }
             pageStack.push(overwriteDialog, { "path": path, "type": type, "entityId": entityId })
         }
         onProjectFileOperationFinished: {
             if (page.ownsFiles)
                 editorPage.fileOperationFinished(action, path, type, newPath)
             if (page.uploadCurrent && action === "upload") {
+                if (page.initialImportActive)
+                    page.initialImportUploaded = true
                 var target = page.joinPath(page.directory, page.uploadCurrent.name)
                 if (target === editorPage.currentFile)
                     page.refreshUploadedFile = target
+                else if (page.initialImportActive) {
+                    page.uploadQueue = []
+                    page.uploadCurrent = null
+                    page.finishInitialImport(true, "", target)
+                    return
+                }
                 uploadTimer.restart()
             }
         }
@@ -277,6 +410,12 @@ Page {
         id: uploadTimer
         interval: 100
         onTriggered: page.nextUpload()
+    }
+
+    Timer {
+        id: initialImportTimer
+        interval: 0
+        onTriggered: page.startInitialImport()
     }
 
     Timer {
@@ -332,9 +471,19 @@ Page {
                 if (page.externalError.length) {
                     page.uploadQueue = []
                     page.uploadCurrent = null
+                    if (page.initialImportActive)
+                        page.finishInitialImport(false, page.externalError)
                 }
             }
-            onRejected: uploadTimer.restart()
+            onRejected: {
+                if (page.initialImportActive) {
+                    page.uploadQueue = []
+                    page.uploadCurrent = null
+                    page.finishInitialImport(false, qsTr("TeX file import was cancelled."))
+                } else {
+                    uploadTimer.restart()
+                }
+            }
         }
     }
 
@@ -393,13 +542,58 @@ Page {
         }
     }
 
+    Component {
+        id: createDialog
+        ProjectEntityDialog {
+            onAccepted: page.createEntity(entityName, kind)
+        }
+    }
+
+    Flickable {
+        id: appBarScroll
+        objectName: "filesAppBarScroll"
+        z: Theme.ZOrderHeader
+        width: parent.width
+        height: filesAppBar.height
+        visible: overleafClient.offline !== true
+        contentWidth: Math.max(width, createFile.implicitWidth + createFolder.implicitWidth
+                               + uploadFiles.implicitWidth + 2 * Theme.horizontalPageMargin)
+        contentHeight: height
+        flickableDirection: Flickable.HorizontalFlick
+        boundsBehavior: Flickable.StopAtBounds
+        clip: true
+        HorizontalScrollDecorator {}
+    }
+
     AppBar {
         id: filesAppBar
         objectName: "projectFilesAppBar"
-        width: parent.width
+        parent: appBarScroll.contentItem
+        width: appBarScroll.contentWidth
+        background: true
+        monochrome: true
         visible: overleafClient.offline !== true
-        AppBarSpacer { fixedWidth: 0 }
+        headerText: page.projectName
         AppBarButton {
+            id: createFile
+            objectName: "createProjectFile"
+            text: qsTr("Create file .tex")
+            context: text
+            icon.source: "image://theme/icon-m-add"
+            enabled: !overleafClient.filesBusy && !overleafClient.sourceBusy && !page.uploadCurrent
+            onClicked: pageStack.push(createDialog, { "kind": "doc", "extension": ".tex" })
+        }
+        AppBarButton {
+            id: createFolder
+            objectName: "createProjectFolder"
+            text: qsTr("Create folder")
+            context: text
+            icon.source: "image://theme/icon-m-folder"
+            enabled: !overleafClient.filesBusy && !overleafClient.sourceBusy && !page.uploadCurrent
+            onClicked: pageStack.push(createDialog, { "kind": "folder" })
+        }
+        AppBarButton {
+            id: uploadFiles
             objectName: "projectFilesUpload"
             context: qsTr("Upload files")
             icon.source: "image://theme/icon-m-upload"
@@ -412,7 +606,8 @@ Page {
     SilicaListView {
         id: fileList
         objectName: "projectFileList"
-        anchors.top: filesAppBar.visible ? filesAppBar.bottom : parent.top
+        clip: true
+        anchors.top: appBarScroll.visible ? appBarScroll.bottom : parent.top
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom

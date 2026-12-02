@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=TinyTeX Plugin
+Name[ru]=Плагин TinyTeX
+Icon=ru.abedul.tinytex
+Exec=/usr/bin/ru.abedul.tinytex
+X-Nemo-Application-Type=silica-qt5
+X-Nemo-Single-Instance=no
+X-Aurora-Single-Cover=yes
+
+[X-Application]
+Permissions=Internet;ru.abedul.tinytex@ru.abedul.tinytex
+OrganizationName=ru.abedul
+ApplicationName=tinytex
+ExecDBus=/usr/bin/ru.abedul.tinytex --service
+ExportDBusInterfaces=ru.abedul.tinytex

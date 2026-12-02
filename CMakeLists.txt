@@ -1,10 +1,12 @@
 cmake_minimum_required(VERSION 3.18)
-project(ru.arpolend.abedul VERSION 2.0.0 LANGUAGES C CXX)
+project(ru.abedul.abedul VERSION 2.1.0 LANGUAGES C CXX)
 
-find_package(Qt5 REQUIRED COMPONENTS Core Gui Network Qml Quick)
+find_package(Qt5 REQUIRED COMPONENTS Core DBus Gui Network Qml Quick)
+find_package(ZLIB REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(AURORA REQUIRED IMPORTED_TARGET auroraapp)
 pkg_check_modules(WEBVIEW REQUIRED IMPORTED_TARGET aurorawebview)
+pkg_check_modules(RUNTIME_MANAGER REQUIRED IMPORTED_TARGET runtime-manager-qt5)
 
 find_program(LRELEASE_EXECUTABLE NAMES lrelease NO_CMAKE_FIND_ROOT_PATH)
 if(NOT LRELEASE_EXECUTABLE)
@@ -120,6 +122,7 @@ install(CODE "
 install(FILES vendor/PdfViewer/LICENSE.BSD-3-Clause.md
     DESTINATION "share/${PROJECT_NAME}/licenses" RENAME AmberPDF-BSD-3-Clause.md)
 install(FILES licenses/RheniumBeta-BSD-3-Clause.txt DESTINATION "share/${PROJECT_NAME}/licenses")
+install(FILES licenses/SyncTeX-X11.txt DESTINATION "share/${PROJECT_NAME}/licenses")
 install(FILES README.md LICENSE DESTINATION "share/${PROJECT_NAME}")
 install(FILES "${CMAKE_BINARY_DIR}/pdfium/chromium%2F7415/LICENSE"
     DESTINATION "share/${PROJECT_NAME}/licenses" RENAME PDFium-LICENSE)
@@ -149,6 +152,8 @@ add_executable(${PROJECT_NAME}
     src/wolframalphaclient.h
     src/reversoclient.cpp
     src/reversoclient.h
+    src/doiclient.cpp
+    src/doiclient.h
     src/socketprotocol.cpp
     src/socketprotocol.h
     src/realtimesocket.cpp
@@ -157,6 +162,22 @@ add_executable(${PROJECT_NAME}
     src/latexhighlighter.h
     src/overleafclient.cpp
     src/overleafclient.h
+    src/localprojects.cpp
+    src/localprojects.h
+    src/openrequestqueue.cpp
+    src/openrequestqueue.h
+    src/localprojectclient.cpp
+    src/localprojectclient.h
+    src/localsynctex.cpp
+    src/localsynctex.h
+    vendor/synctex/synctex_parser.c
+    vendor/synctex/synctex_parser_utils.c
+    src/tinytexclient.cpp
+    src/tinytexclient.h
+    src/typstclient.cpp
+    src/typstclient.h
+    src/pythonclient.cpp
+    src/pythonclient.h
     src/projectcollaboration.cpp
     src/projectcollaboration.h
     src/overleafhtml.cpp
@@ -165,11 +186,13 @@ add_executable(${PROJECT_NAME}
     src/projectlist.h
 )
 target_link_libraries(${PROJECT_NAME} PRIVATE
-    Qt5::Core Qt5::Gui Qt5::Network Qt5::Qml Qt5::Quick
-    PkgConfig::AURORA PkgConfig::WEBVIEW amberpdf
+    Qt5::Core Qt5::DBus Qt5::Gui Qt5::Network Qt5::Qml Qt5::Quick
+    PkgConfig::AURORA PkgConfig::WEBVIEW PkgConfig::RUNTIME_MANAGER amberpdf ZLIB::ZLIB
     "${CMAKE_BINARY_DIR}/pdfium/lib/libpdfium.so"
 )
 target_include_directories(${PROJECT_NAME} PRIVATE
+    ${Qt5Gui_PRIVATE_INCLUDE_DIRS}
+    vendor/synctex
     vendor/PdfViewer/amberpdf/src
     vendor/PdfViewer/amberpdf/src/tasks
     "${CMAKE_BINARY_DIR}/pdfium/include")
@@ -193,6 +216,9 @@ add_custom_target(distfiles SOURCES
     ${PROJECT_NAME}.desktop
     rpm/${PROJECT_NAME}.spec
     qml/OverleafClient.qml
+    qml/PythonInsertion.js
+    qml/PythonCompletion.js
+    qml/TinyTeXDownloadNotification.qml
     qml/pages/AutoLogin.qml
     qml/pages/BackgroundLogin.qml
     qml/pages/BackgroundCookieService.qml
@@ -200,7 +226,11 @@ add_custom_target(distfiles SOURCES
     qml/pages/ServerCookieRemovalService.qml
     qml/pages/CoverPage.qml
     qml/pages/CompileRootPage.qml
+    qml/pages/CompileProgress.qml
     qml/pages/EditorPage.qml
+    qml/pages/DoiCompletion.qml
+    qml/pages/DoiInsertDialog.qml
+    qml/pages/BibtexIcon.qml
     qml/pages/ReversoPopup.qml
     qml/pages/ReversoLanguagePicker.qml
     qml/icons/translate.png
@@ -215,7 +245,12 @@ add_custom_target(distfiles SOURCES
     qml/icons/scihub-hat.png
     qml/pages/LoginPage.qml
     qml/pages/ProjectsPage.qml
+    qml/pages/LocalProjectsPage.qml
+    qml/pages/LocalUpload.qml
+    qml/pages/LocalProjectFilesPage.qml
     qml/pages/ProjectFilesPage.qml
+    qml/pages/ExternalTexPage.qml
+    qml/pages/ExternalPythonPage.qml
     qml/pages/ProjectCollaborationPage.qml
     qml/pages/WebLoginPage.qml
     qml/pages/WheelScroll.qml
@@ -234,6 +269,121 @@ option(BUILD_TESTS "Build focused tests" OFF)
 if(BUILD_TESTS)
     find_package(Qt5 REQUIRED COMPONENTS Test)
     enable_testing()
+    add_executable(tinytexclient_tests tests/tinytexclient_tests.cpp
+        src/tinytexclient.cpp src/tinytexclient.h src/localprojects.cpp src/localprojects.h
+        src/localprojectclient.cpp src/localprojectclient.h src/typstclient.cpp src/typstclient.h src/localsynctex.cpp src/localsynctex.h
+        vendor/synctex/synctex_parser.c vendor/synctex/synctex_parser_utils.c)
+    target_include_directories(tinytexclient_tests PRIVATE src vendor/synctex ${Qt5Gui_PRIVATE_INCLUDE_DIRS})
+    target_compile_definitions(tinytexclient_tests PRIVATE
+        LOCAL_SYNCTEX_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/data/local-synctex")
+    target_link_libraries(tinytexclient_tests PRIVATE Qt5::Core Qt5::DBus Qt5::Gui Qt5::Test ZLIB::ZLIB)
+    find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session)
+    if(DBUS_RUN_SESSION_EXECUTABLE)
+        add_test(NAME tinytexclient_tests
+            COMMAND "${DBUS_RUN_SESSION_EXECUTABLE}" -- $<TARGET_FILE:tinytexclient_tests>)
+        add_executable(typstclient_tests tests/typstclient_tests.cpp
+            src/typstclient.cpp src/typstclient.h src/tinytexclient.cpp src/tinytexclient.h
+            src/localprojects.cpp src/localprojects.h src/localprojectclient.cpp src/localprojectclient.h
+            src/localsynctex.cpp src/localsynctex.h src/latexhighlighter.cpp src/latexhighlighter.h
+            vendor/synctex/synctex_parser.c vendor/synctex/synctex_parser_utils.c)
+        target_include_directories(typstclient_tests PRIVATE src vendor/synctex ${Qt5Gui_PRIVATE_INCLUDE_DIRS})
+        target_link_libraries(typstclient_tests PRIVATE
+            Qt5::Core Qt5::DBus Qt5::Gui Qt5::Qml Qt5::Quick Qt5::Test ZLIB::ZLIB)
+        add_test(NAME typstclient_tests
+            COMMAND "${DBUS_RUN_SESSION_EXECUTABLE}" -- $<TARGET_FILE:typstclient_tests>)
+        set_tests_properties(typstclient_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=minimal")
+        add_executable(typstui_tests tests/typstui_tests.cpp)
+        target_compile_definitions(typstui_tests PRIVATE
+            LOCAL_PROJECTS_QML_PATH="${CMAKE_CURRENT_SOURCE_DIR}/qml/pages/LocalProjectsPage.qml"
+            EDITOR_QML_PATH="${CMAKE_CURRENT_SOURCE_DIR}/qml/pages/EditorPage.qml")
+        target_link_libraries(typstui_tests PRIVATE Qt5::Core Qt5::Gui Qt5::Qml Qt5::Quick Qt5::Test)
+        add_test(NAME typstui_tests COMMAND $<TARGET_FILE:typstui_tests>)
+        set_tests_properties(typstui_tests PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=minimal;QT_QUICK_BACKEND=software;QSG_RENDER_LOOP=basic;LD_LIBRARY_PATH=/usr/lib/cef:$ENV{LD_LIBRARY_PATH}")
+        add_executable(externaltexui_tests tests/externaltexui_tests.cpp)
+        add_executable(projectcreation_ui_tests tests/projectcreation_ui_tests.cpp)
+        target_compile_definitions(projectcreation_ui_tests PRIVATE
+            PROJECT_FILES_QML_PATH="${CMAKE_CURRENT_SOURCE_DIR}/qml/pages/ProjectFilesPage.qml")
+        target_link_libraries(projectcreation_ui_tests PRIVATE Qt5::Core Qt5::Gui Qt5::Qml Qt5::Quick Qt5::Test)
+        add_test(NAME projectcreation_ui_tests COMMAND $<TARGET_FILE:projectcreation_ui_tests>)
+        set_tests_properties(projectcreation_ui_tests PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=minimal;LD_LIBRARY_PATH=/usr/lib/cef:$ENV{LD_LIBRARY_PATH}")
+        target_compile_definitions(externaltexui_tests PRIVATE
+            EXTERNAL_TEX_QML_PATH="${CMAKE_CURRENT_SOURCE_DIR}/qml/pages/ExternalTexPage.qml")
+        target_link_libraries(externaltexui_tests PRIVATE
+            Qt5::Core Qt5::Gui Qt5::Qml Qt5::Quick Qt5::Test)
+        add_test(NAME externaltexui_tests COMMAND $<TARGET_FILE:externaltexui_tests>)
+        set_tests_properties(externaltexui_tests PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=minimal;QT_QUICK_BACKEND=software;QSG_RENDER_LOOP=basic;LD_LIBRARY_PATH=/usr/lib/cef:$ENV{LD_LIBRARY_PATH}")
+        add_executable(externalpythonui_tests tests/externalpythonui_tests.cpp)
+        target_compile_definitions(externalpythonui_tests PRIVATE
+            EXTERNAL_PYTHON_QML_PATH="${CMAKE_CURRENT_SOURCE_DIR}/qml/pages/ExternalPythonPage.qml")
+        target_link_libraries(externalpythonui_tests PRIVATE
+            Qt5::Core Qt5::Gui Qt5::Qml Qt5::Quick Qt5::Test)
+        add_test(NAME externalpythonui_tests COMMAND $<TARGET_FILE:externalpythonui_tests>)
+        set_tests_properties(externalpythonui_tests PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=minimal;QT_QUICK_BACKEND=software;QSG_RENDER_LOOP=basic;LD_LIBRARY_PATH=/usr/lib/cef:$ENV{LD_LIBRARY_PATH}")
+        add_executable(pythonclient_tests tests/pythonclient_tests.cpp
+            src/pythonclient.cpp src/pythonclient.h)
+        target_link_libraries(pythonclient_tests PRIVATE Qt5::Core Qt5::DBus Qt5::Gui Qt5::Test)
+        add_test(NAME pythonclient_tests
+            COMMAND "${DBUS_RUN_SESSION_EXECUTABLE}" -- $<TARGET_FILE:pythonclient_tests>)
+        add_executable(pythonresult_ui_tests tests/pythonresult_ui_tests.cpp)
+        target_link_libraries(pythonresult_ui_tests PRIVATE Qt5::Core Qt5::Gui Qt5::Qml Qt5::Quick Qt5::Test)
+        add_test(NAME pythonresult_ui_tests COMMAND $<TARGET_FILE:pythonresult_ui_tests>)
+        set_tests_properties(pythonresult_ui_tests PROPERTIES ENVIRONMENT
+            "QT_QPA_PLATFORM=minimal;QT_QUICK_BACKEND=software;EDITOR_QML_PATH=${CMAKE_CURRENT_SOURCE_DIR}/qml/pages/EditorPage.qml")
+        add_executable(tinytexdownloadnotification_tests tests/tinytexdownloadnotification_tests.cpp)
+        target_compile_definitions(tinytexdownloadnotification_tests PRIVATE
+            TINYTEX_NOTIFICATION_QML_PATH="${CMAKE_SOURCE_DIR}/qml/TinyTeXDownloadNotification.qml")
+        target_link_libraries(tinytexdownloadnotification_tests PRIVATE
+            Qt5::Core Qt5::DBus Qt5::Gui Qt5::Qml Qt5::Quick Qt5::Test)
+        add_test(NAME tinytexdownloadnotification_tests
+            COMMAND "${DBUS_RUN_SESSION_EXECUTABLE}" -- $<TARGET_FILE:tinytexdownloadnotification_tests>)
+        set_tests_properties(tinytexdownloadnotification_tests PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=minimal;QT_QUICK_BACKEND=software")
+    endif()
+    find_program(NODE_EXECUTABLE NAMES node)
+    if(NODE_EXECUTABLE)
+        add_test(NAME pythonblocks_tests COMMAND "${NODE_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/pythonblocks_tests.js"
+            "${CMAKE_CURRENT_SOURCE_DIR}/qml/PythonBlocks.js")
+        add_test(NAME pythoncompletion_tests COMMAND "${NODE_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/pythoncompletion_tests.js"
+            "${CMAKE_CURRENT_SOURCE_DIR}/qml/PythonCompletion.js")
+        add_test(NAME pythoneditor_tests COMMAND "${NODE_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/pythoneditor_tests.js"
+            "${CMAKE_CURRENT_SOURCE_DIR}/qml/pages/EditorPage.qml"
+            "${CMAKE_CURRENT_SOURCE_DIR}/qml/PythonBlocks.js")
+        add_test(NAME pythoninsertion_tests COMMAND "${NODE_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/pythoninsertion_tests.js"
+            "${CMAKE_CURRENT_SOURCE_DIR}/qml/PythonInsertion.js")
+        add_test(NAME externalopen_tests COMMAND "${NODE_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/externalopen_tests.js"
+            "${CMAKE_CURRENT_SOURCE_DIR}/qml/OverleafClient.qml")
+        add_test(NAME localfileimport_tests COMMAND "${NODE_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/localfileimport_tests.js"
+            "${CMAKE_CURRENT_SOURCE_DIR}/qml/pages/LocalProjectFilesPage.qml")
+        add_test(NAME localprojectdraft_tests COMMAND "${NODE_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/localprojectdraft_tests.js"
+            "${CMAKE_CURRENT_SOURCE_DIR}/qml/pages/EditorPage.qml"
+            "${CMAKE_CURRENT_SOURCE_DIR}/qml/pages/LocalProjectFilesPage.qml")
+        add_test(NAME cloudfileimport_tests COMMAND "${NODE_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/cloudfileimport_tests.js"
+            "${CMAKE_CURRENT_SOURCE_DIR}/qml/pages/ProjectFilesPage.qml")
+    endif()
+    add_executable(localprojects_tests tests/localprojects_tests.cpp
+        src/localprojects.cpp src/localprojects.h src/draftstore.cpp src/draftstore.h)
+    target_include_directories(localprojects_tests PRIVATE src ${Qt5Gui_PRIVATE_INCLUDE_DIRS})
+    target_compile_definitions(localprojects_tests PRIVATE
+        EDITOR_QML_PATH="${CMAKE_CURRENT_SOURCE_DIR}/qml/pages/EditorPage.qml")
+    target_link_libraries(localprojects_tests PRIVATE Qt5::Core Qt5::Gui Qt5::Qml Qt5::Test ZLIB::ZLIB)
+    add_test(NAME localprojects_tests COMMAND localprojects_tests)
+    add_executable(openrequestqueue_tests tests/openrequestqueue_tests.cpp
+        src/openrequestqueue.cpp src/openrequestqueue.h)
+    target_include_directories(openrequestqueue_tests PRIVATE src)
+    target_link_libraries(openrequestqueue_tests PRIVATE Qt5::Core Qt5::Test)
+    add_test(NAME openrequestqueue_tests COMMAND openrequestqueue_tests)
     add_executable(openrouterclient_tests tests/openrouterclient_tests.cpp
         src/openrouterclient.cpp src/openrouterclient.h)
     target_include_directories(openrouterclient_tests PRIVATE src)
@@ -249,6 +399,19 @@ if(BUILD_TESTS)
     target_include_directories(reversoclient_tests PRIVATE src)
     target_link_libraries(reversoclient_tests PRIVATE Qt5::Core Qt5::Gui Qt5::Network Qt5::Test)
     add_test(NAME reversoclient_tests COMMAND reversoclient_tests)
+    add_executable(doiclient_tests tests/doiclient_tests.cpp src/doiclient.cpp src/doiclient.h)
+    target_include_directories(doiclient_tests PRIVATE src)
+    target_link_libraries(doiclient_tests PRIVATE Qt5::Core Qt5::Network Qt5::Test)
+    add_test(NAME doiclient_tests COMMAND doiclient_tests)
+    add_executable(doiui_tests tests/doiui_tests.cpp src/doiclient.cpp src/doiclient.h
+        src/completionkeyfilter.cpp src/completionkeyfilter.h)
+    target_include_directories(doiui_tests PRIVATE src)
+    target_compile_definitions(doiui_tests PRIVATE
+        DOI_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml/pages")
+    target_link_libraries(doiui_tests PRIVATE Qt5::Core Qt5::Gui Qt5::Network Qt5::Qml Qt5::Quick Qt5::Test)
+    add_test(NAME doiui_tests COMMAND doiui_tests)
+    set_tests_properties(doiui_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=minimal;LD_LIBRARY_PATH=/usr/lib/cef:$ENV{LD_LIBRARY_PATH}")
     add_executable(reversopopup_tests tests/reversopopup_tests.cpp
         src/reversoclient.cpp src/reversoclient.h)
     target_include_directories(reversopopup_tests PRIVATE src)
@@ -266,9 +429,10 @@ if(BUILD_TESTS)
         src/realtimesocket.cpp src/realtimesocket.h
         src/overleafclient.cpp src/overleafclient.h
         src/projectcollaboration.cpp src/projectcollaboration.h
-        src/overleafhtml.cpp src/overleafhtml.h)
-    target_include_directories(projectlist_tests PRIVATE src)
-    target_link_libraries(projectlist_tests PRIVATE Qt5::Core Qt5::Gui Qt5::Network Qt5::Test)
+        src/overleafhtml.cpp src/overleafhtml.h
+        src/localprojects.cpp src/localprojects.h)
+    target_include_directories(projectlist_tests PRIVATE src ${Qt5Gui_PRIVATE_INCLUDE_DIRS})
+    target_link_libraries(projectlist_tests PRIVATE Qt5::Core Qt5::Gui Qt5::Network Qt5::Test ZLIB::ZLIB)
     add_test(NAME projectlist_tests COMMAND projectlist_tests)
     add_executable(autologin_tests
         tests/autologin_tests.cpp src/overleafclient.cpp src/overleafclient.h
@@ -286,7 +450,12 @@ if(BUILD_TESTS)
     target_sources(autologin_tests PRIVATE src/openrouterclient.cpp src/openrouterclient.h)
     target_sources(autologin_tests PRIVATE src/wolframalphaclient.cpp src/wolframalphaclient.h)
     target_sources(autologin_tests PRIVATE src/reversoclient.cpp src/reversoclient.h)
-    target_include_directories(autologin_tests PRIVATE src)
+    target_sources(autologin_tests PRIVATE src/doiclient.cpp src/doiclient.h)
+    target_sources(autologin_tests PRIVATE src/localprojects.cpp src/localprojects.h
+        src/localprojectclient.cpp src/localprojectclient.h src/tinytexclient.cpp src/tinytexclient.h src/typstclient.cpp src/typstclient.h
+        src/localsynctex.cpp src/localsynctex.h
+        vendor/synctex/synctex_parser.c vendor/synctex/synctex_parser_utils.c)
+    target_include_directories(autologin_tests PRIVATE src vendor/synctex ${Qt5Gui_PRIVATE_INCLUDE_DIRS})
     target_include_directories(autologin_tests PRIVATE vendor/PdfViewer/amberpdf/src
         vendor/PdfViewer/amberpdf/src/tasks "${CMAKE_BINARY_DIR}/pdfium/include")
     target_link_directories(autologin_tests PRIVATE
@@ -300,7 +469,7 @@ if(BUILD_TESTS)
         AUTO_LOGIN_QML_PATH="${CMAKE_CURRENT_SOURCE_DIR}/qml/pages/AutoLogin.qml"
         ABEDUL_TRANSLATION_DIR="${CMAKE_CURRENT_BINARY_DIR}/translations")
     target_link_libraries(autologin_tests PRIVATE
-        Qt5::Core Qt5::Gui Qt5::Network Qt5::Qml Qt5::Quick Qt5::Test amberpdf
+        Qt5::Core Qt5::DBus Qt5::Gui Qt5::Network Qt5::Qml Qt5::Quick Qt5::Test amberpdf ZLIB::ZLIB
         "${CMAKE_BINARY_DIR}/pdfium/lib/libpdfium.so")
     add_test(NAME autologin_tests COMMAND autologin_tests)
     add_executable(projectcollaboration_tests tests/projectcollaboration_tests.cpp

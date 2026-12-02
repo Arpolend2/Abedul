@@ -10,6 +10,32 @@ Page {
     property bool cookieRequestAutomatic: false
     property bool automaticCookieDeferred: false
     property bool restoringSession: false
+    property bool freshLogin: false
+    property var cookieCleaner
+    property bool loginReady: !freshLogin
+    readonly property bool browserReady: PreferenceManager.isReady
+    // CookieManager retains a null store if first created before Chromium is ready.
+    readonly property var browserCookies: browserReady ? CookieManager : null
+    property bool clearingCookies: false
+
+    function prepareFreshLogin() {
+        if (!freshLogin || loginReady || !browserCookies || clearingCookies || message.length)
+            return
+        if (!cookieCleaner) {
+            message = qsTr("Cannot prepare a fresh sign-in. Please restart the application.")
+            return
+        }
+        if (overleafClient.backgroundCookiePending || overleafClient.interactiveCookiePending
+                || overleafClient.serverRemovalPending)
+            return
+        cookieCleaner.cookieManager = browserCookies
+        cookieCleaner.siteDataManager = BrowsingDataManager
+        clearingCookies = true
+        if (!cookieCleaner.start(overleafClient.server)) {
+            clearingCookies = false
+            message = qsTr("Cannot prepare a fresh sign-in. Please try again.")
+        }
+    }
 
     function showLogin() {
         restoringSession = false
@@ -17,7 +43,7 @@ Page {
     }
 
     function requestCookies(automatic) {
-        if (cookieRequestPending || overleafClient.busy || overleafClient.authenticated)
+        if (!browserCookies || cookieRequestPending || overleafClient.busy || overleafClient.authenticated)
             return
         if (overleafClient.backgroundCookiePending || overleafClient.interactiveCookiePending
                 || overleafClient.serverRemovalPending) {
@@ -29,7 +55,7 @@ Page {
         cookieRequestPending = true
         cookieRequestAutomatic = automatic
         overleafClient.setInteractiveCookiePending(true)
-        if (!CookieManager.retrieveUrlCookies(overleafClient.server + "/project", true)) {
+        if (!browserCookies.retrieveUrlCookies(overleafClient.server + "/project", true)) {
             cookieRequestPending = false
             overleafClient.setInteractiveCookiePending(false)
             message = qsTr("Unable to read browser cookies.")
@@ -49,10 +75,22 @@ Page {
         Button {
             anchors.horizontalCenter: parent.horizontalCenter
             text: overleafClient.busy ? qsTr("Loading projects…") : qsTr("Continue after sign-in")
-            enabled: !overleafClient.busy && !page.cookieRequestPending
+            enabled: page.loginReady && !overleafClient.busy && !page.cookieRequestPending
                      && !overleafClient.backgroundCookiePending && !overleafClient.interactiveCookiePending
                      && !overleafClient.serverRemovalPending
             onClicked: page.requestCookies(false)
+        }
+        Button {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: qsTr("Try again")
+            visible: page.freshLogin && !page.loginReady && page.message.length > 0
+            enabled: !overleafClient.interactiveCookiePending && !overleafClient.serverRemovalPending
+            onClicked: {
+                page.message = ""
+                if (!page.browserReady)
+                    browserStartupTimeout.restart()
+                page.prepareFreshLogin()
+            }
         }
         Label {
             x: Theme.horizontalPageMargin
@@ -80,7 +118,46 @@ Page {
             page.showLogin()
         }
     }
-    Component.onCompleted: if (restoringSession) restoreTimeout.start()
+    Component.onCompleted: {
+        if (restoringSession)
+            restoreTimeout.start()
+        if (freshLogin) {
+            if (!browserReady)
+                browserStartupTimeout.start()
+            prepareFreshLogin()
+        }
+    }
+    onBrowserCookiesChanged: if (browserCookies) freshLoginPreparation.restart()
+    Timer {
+        id: freshLoginPreparation
+        interval: 0
+        onTriggered: page.prepareFreshLogin()
+    }
+    Timer {
+        id: browserStartupTimeout
+        interval: 15000
+        onTriggered: if (!page.browserReady)
+                         page.message = qsTr("Could not start the browser for a fresh sign-in.")
+    }
+    Connections {
+        target: PreferenceManager
+        onReady: {
+            browserStartupTimeout.stop()
+            page.prepareFreshLogin()
+        }
+    }
+    Connections {
+        target: page.cookieCleaner
+        onFinished: {
+            if (!page.clearingCookies)
+                return
+            page.clearingCookies = false
+            if (success)
+                page.loginReady = true
+            else
+                page.message = error
+        }
+    }
     AutoLogin {
         webView: loginWebView
         client: overleafClient
@@ -97,24 +174,26 @@ Page {
     }
     WebView {
         id: loginWebView
+        objectName: "loginWebView"
         anchors.top: header.bottom
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        opacity: page.restoringSession ? 0 : 1
-        enabled: !page.restoringSession
-        url: overleafClient.server + "/project"
+        opacity: page.restoringSession || !page.loginReady ? 0 : 1
+        enabled: !page.restoringSession && page.loginReady
+        url: !page.loginReady ? "about:blank"
+                              : overleafClient.server + (page.freshLogin ? "/login" : "/project")
         TouchInput {}
         KeyboardInput { enabled: true }
     }
     Column {
         anchors.centerIn: parent
         spacing: Theme.paddingMedium
-        visible: page.restoringSession
+        visible: page.restoringSession || (page.freshLogin && !page.loginReady && !page.message.length)
         BusyIndicator {
             anchors.horizontalCenter: parent.horizontalCenter
             size: BusyIndicatorSize.Large
-            running: page.restoringSession
+            running: parent.visible
         }
         Label {
             text: overleafClient.busy ? qsTr("Loading projects…") : qsTr("Connecting…")
@@ -122,7 +201,7 @@ Page {
         }
     }
     Connections {
-        target: CookieManager
+        target: page.browserCookies
         onUrlCookiesAvailable: {
             if (!page.cookieRequestPending)
                 return
@@ -140,9 +219,9 @@ Page {
     }
     Connections {
         target: overleafClient
-        onBackgroundCookiePendingChanged: deferredCookies.restart()
-        onInteractiveCookiePendingChanged: deferredCookies.restart()
-        onServerRemovalPendingChanged: deferredCookies.restart()
+        onBackgroundCookiePendingChanged: { deferredCookies.restart(); page.prepareFreshLogin() }
+        onInteractiveCookiePendingChanged: { deferredCookies.restart(); page.prepareFreshLogin() }
+        onServerRemovalPendingChanged: { deferredCookies.restart(); page.prepareFreshLogin() }
         onAuthenticatedChanged: {
             if (overleafClient.authenticated) {
                 restoreTimeout.stop()
