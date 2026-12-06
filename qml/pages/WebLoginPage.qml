@@ -17,6 +17,10 @@ Page {
     // CookieManager retains a null store if first created before Chromium is ready.
     readonly property var browserCookies: browserReady ? CookieManager : null
     property bool clearingCookies: false
+    PageOnboarding {
+        hostPage: page; pageKey: "web-login"; ready: !page.restoringSession
+        targets: ({ browser: { item: loginWebView }, "continue": { item: continueButton } })
+    }
 
     function prepareFreshLogin() {
         if (!freshLogin || loginReady || !browserCookies || clearingCookies || message.length)
@@ -73,6 +77,7 @@ Page {
         visible: !page.restoringSession
         PageHeader { title: qsTr("Sign in") }
         Button {
+            id: continueButton
             anchors.horizontalCenter: parent.horizontalCenter
             text: overleafClient.busy ? qsTr("Loading projects…") : qsTr("Continue after sign-in")
             enabled: page.loginReady && !overleafClient.busy && !page.cookieRequestPending

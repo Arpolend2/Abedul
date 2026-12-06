@@ -7,16 +7,23 @@ class CacheControllerMock : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+    Q_PROPERTY(qint64 cacheSize READ cacheSize NOTIFY cacheSizeChanged)
+    Q_PROPERTY(bool sizeLoading READ sizeLoading NOTIFY cacheSizeChanged)
 public:
     explicit CacheControllerMock(bool isBusy = false) : m_busy(isBusy) {}
     bool busy() const { return m_busy; }
+    qint64 cacheSize() const { return 2048; }
+    bool sizeLoading() const { return false; }
+    Q_INVOKABLE void refreshSize() { ++refreshCalls; }
     void setBusy(bool isBusy) { m_busy = isBusy; emit busyChanged(); }
     Q_INVOKABLE void clear() { ++clearCalls; }
     void finishClear() { emit finished(true, QString(), 1234); }
     int clearCalls = 0;
+    int refreshCalls = 0;
 
 signals:
     void busyChanged();
+    void cacheSizeChanged();
     void finished(bool ok, const QString &error, quint64 bytesFreed);
 
 private:
@@ -69,20 +76,13 @@ private slots:
                      qPrintable(QString("%1: bottom=%2 contentHeight=%3")
                          .arg(QString::fromLatin1(name)).arg(label->y() + label->height()).arg(contentHeight)));
         }
-        QQuickItem *button = page->findChild<QQuickItem *>("clearCacheButton");
+        QObject *button = page->findChild<QObject *>("clearCacheMenuItem");
         QVERIFY(button);
-        QVERIFY(button->isVisible());
         QVERIFY(button->property("enabled").toBool());
-        QVERIFY(button->x() >= 0);
-        QVERIFY(button->x() + button->width() <= scroll->width() + 1);
+        QObject *sizeLabel = page->findChild<QObject *>("cacheSize");
+        QVERIFY(sizeLabel);
+        QVERIFY(sizeLabel->property("text").toString().contains("2"));
         QCOMPARE(cacheController.clearCalls, 0);
-        cacheController.clear();
-        QCOMPARE(cacheController.clearCalls, 1);
-        cacheController.finishClear();
-        QQuickItem *message = page->findChild<QQuickItem *>("cacheMessage");
-        QVERIFY(message);
-        QVERIFY(message->isVisible());
-        QVERIFY(message->property("text").toString().contains("1"));
         QVERIFY(QMetaObject::invokeMethod(page, "openClearCacheDialog", Qt::DirectConnection));
         QTest::qWait(250);
         QQuickItem *dialog = view.rootObject()->findChild<QQuickItem *>("clearCacheDialog");
@@ -100,7 +100,21 @@ private slots:
         QVERIFY2(promptBottom <= dialogContentHeight + 1,
                  qPrintable(QString("promptBottom=%1 contentHeight=%2")
                      .arg(promptBottom).arg(dialogContentHeight)));
-        QCOMPARE(cacheController.clearCalls, 1);
+        QCOMPARE(cacheController.clearCalls, 0);
+        QVERIFY(QMetaObject::invokeMethod(dialog, "reject"));
+        QCOMPARE(cacheController.clearCalls, 0);
+        QTest::qWait(250);
+        QVERIFY(QMetaObject::invokeMethod(page, "openClearCacheDialog", Qt::DirectConnection));
+        QTest::qWait(250);
+        dialog = view.rootObject()->findChild<QQuickItem *>("clearCacheDialog");
+        QVERIFY(dialog);
+        QVERIFY(QMetaObject::invokeMethod(dialog, "accept"));
+        QTRY_COMPARE(cacheController.clearCalls, 1);
+        cacheController.finishClear();
+        QQuickItem *message = page->findChild<QQuickItem *>("cacheMessage");
+        QVERIFY(message);
+        QVERIFY(message->isVisible());
+        QVERIFY(message->property("text").toString().contains("1"));
     }
     void busyDisablesClear_data()
     {
@@ -126,7 +140,7 @@ private slots:
         QTest::qWait(250);
         QQuickItem *page = view.rootObject()->findChild<QQuickItem *>("infoPage");
         QVERIFY(page);
-        QQuickItem *button = page->findChild<QQuickItem *>("clearCacheButton");
+        QObject *button = page->findChild<QObject *>("clearCacheMenuItem");
         QVERIFY(button);
         QVERIFY(!button->property("enabled").toBool());
     }

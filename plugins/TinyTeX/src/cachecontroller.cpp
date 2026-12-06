@@ -2,6 +2,8 @@
 
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
+#include <QDir>
+#include <QStandardPaths>
 #include <QUuid>
 
 CacheController::CacheController(QObject *parent)
@@ -18,6 +20,19 @@ CacheController::~CacheController()
 bool CacheController::busy() const
 {
     return m_busy;
+}
+
+void CacheController::refreshSize()
+{
+    m_sizeLoading = true;
+    emit cacheSizeChanged();
+    const QString path = QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
+                             .filePath(QStringLiteral("tex-packages"));
+    m_sizeReader.start(path, QString(), [this](qint64 size) {
+        m_cacheSize = size;
+        m_sizeLoading = false;
+        emit cacheSizeChanged();
+    });
 }
 
 void CacheController::clear()

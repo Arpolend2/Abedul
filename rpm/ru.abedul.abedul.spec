@@ -3,8 +3,8 @@
 
 Name:       ru.abedul.abedul
 Summary:    Native Overleaf client for Aurora OS
-Version:    2.1.0
-Release:    16
+Version:    2.1.1
+Release:    21
 Group:      Qt/Qt
 License:    WTFPL and BSD-3-Clause and IJG and X11
 URL:        https://github.com/Arpolend2/Abedul
@@ -12,6 +12,7 @@ Source0:    %{name}-%{version}.tar.bz2
 
 Requires:       sailfishsilica-qt5 >= 0.10.9
 Requires:       aurora-controls
+Requires:       qt5-qtgraphicaleffects
 Requires:       nemo-qml-plugin-notifications-qt5
 BuildRequires:  pkgconfig(auroraapp)
 BuildRequires:  pkgconfig(aurorawebview)
@@ -32,7 +33,7 @@ An independently developed native Overleaf client for Aurora OS.
 %autosetup
 
 %build
-%cmake -GNinja
+%cmake -GNinja -DABEDUL_PACKAGE_RELEASE=%{release}
 %ninja_build
 
 %install

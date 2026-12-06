@@ -1,5 +1,6 @@
 #include "typstclient.h"
 #include "localprojects.h"
+#include "packageprogresspoller.h"
 
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -35,15 +36,16 @@ TypstClient::TypstClient(LocalProjects *projects, QObject *parent)
             emit statusChanged();
         });
     }
-    m_packageStatusConnected = QDBusConnection::sessionBus().connect(
+    if (!QDBusConnection::sessionBus().connect(
                 service, object, service, QStringLiteral("PackageStatus"), this,
-                SLOT(handlePackageStatus(QString,QString,QString,qulonglong,qulonglong)));
+                SLOT(handlePackageStatus(QString,QString,QString,qulonglong,qulonglong))))
+        qWarning("Could not subscribe to legacy Typst package progress");
 }
 
 void TypstClient::handlePackageStatus(const QString &state, const QString &package,
                                       const QString &detail, qulonglong downloaded, qulonglong total)
 {
-    if (m_compiling)
+    if (m_compiling && !m_discardedCompilation)
         emit packageProgress(state, package, detail, downloaded, total);
 }
 
@@ -117,10 +119,6 @@ void TypstClient::compileProject(const QString &project, const QString &root)
         fail(tr("The Typst plugin is not ready."));
         return;
     }
-    if (!m_packageStatusConnected) {
-        fail(tr("Could not receive Typst package download progress."));
-        return;
-    }
     Files files;
     if (!m_projects || !m_projects->readCompilationSnapshot(project, &files)) {
         fail(m_projects ? m_projects->error() : tr("The local project store is unavailable."));
@@ -136,6 +134,10 @@ void TypstClient::compileProject(const QString &project, const QString &root)
     QDBusMessage request = QDBusMessage::createMethodCall(service, object, service, QStringLiteral("Compile"));
     request << root << QVariant::fromValue(files);
     auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(request, 120000), this);
+    new PackageProgressPoller(watcher, service, object, [this](const QVariantList &status) {
+        handlePackageStatus(status.at(0).toString(), status.at(1).toString(), status.at(2).toString(),
+                            status.at(3).toULongLong(), status.at(4).toULongLong());
+    });
     const QStringList sourcePaths = files.keys();
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, sourcePaths]() {
         const QDBusMessage reply = watcher->reply();

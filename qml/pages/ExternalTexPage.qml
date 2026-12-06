@@ -6,6 +6,14 @@ Page {
     id: page
     objectName: "externalTexDestinationPage"
     allowedOrientations: Orientation.All
+    PageOnboarding {
+        hostPage: page; pageKey: "external-tex"
+        targets: ({
+            name: { item: projectNameField, flickable: externalScroll },
+            cloud: { item: cloudOptions, flickable: externalScroll },
+            device: { item: deviceOptions, flickable: externalScroll }
+        })
+    }
     backNavigation: !overleafClient.externalTexProjectImportBusy
 
     property var document
@@ -210,6 +218,7 @@ Page {
     }
 
     SilicaFlickable {
+        id: externalScroll
         objectName: "externalTexScroll"
         anchors.fill: parent
         contentHeight: content.height
@@ -262,6 +271,7 @@ Page {
                 spacing: Theme.paddingLarge
 
                 Column {
+                    id: cloudOptions
                     objectName: "externalTexCloudOptions"
                     width: page.width > page.height
                            ? Math.max(0, (parent.width - Theme.paddingLarge) / 2)
@@ -309,6 +319,7 @@ Page {
                 }
 
                 Column {
+                    id: deviceOptions
                     objectName: "externalTexDeviceOptions"
                     width: page.width > page.height
                            ? Math.max(0, (parent.width - Theme.paddingLarge) / 2)

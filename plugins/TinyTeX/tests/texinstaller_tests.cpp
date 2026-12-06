@@ -360,6 +360,7 @@ private slots:
     void retriesBadsigAndInstallsOnlyVerifiedArchive();
     void retriesNetworkFailure();
     void stopsAfterMirrorAttemptsAreExhausted();
+    void reusesVerifiedCatalogWithinRequest();
 };
 
 void TexInstallerTests::retriesBadsigAndInstallsOnlyVerifiedArchive()
@@ -469,6 +470,55 @@ void TexInstallerTests::stopsAfterMirrorAttemptsAreExhausted()
     QCOMPARE(requests.at(3).host(), QStringLiteral("mirror-b.example"));
     QCOMPARE(requests.at(5).host(), QStringLiteral("mirror-c.example"));
     QVERIFY(!QFileInfo::exists(QDir(storage).filePath(QStringLiteral("installed.json"))));
+    QVERIFY(installer.verifiedCatalog().isEmpty());
+}
+
+void TexInstallerTests::reusesVerifiedCatalogWithinRequest()
+{
+    InstallerFixture fixture;
+    QString fixtureError;
+    if (!loadFixture(&fixture, &fixtureError))
+        QSKIP(qPrintable(fixtureError));
+    QTemporaryDir workspace;
+    QVERIFY(workspace.isValid());
+    QString texRoot;
+    QVERIFY(prepareTexRoot(fixture, workspace.path(), &texRoot));
+    const auto catalogRequests = [](const QList<QUrl> &requests) {
+        int count = 0;
+        for (const QUrl &url : requests) {
+            if (url.path().contains(QStringLiteral("/tlpkg/texlive.tlpdb")))
+                ++count;
+        }
+        return count;
+    };
+
+    InstallerResponses firstScenario(fixture, InstallerResponses::NetworkFailover);
+    FakeNetworkAccessManager firstNetwork([&firstScenario](const QUrl &url) {
+        return firstScenario.respond(url);
+    });
+    TexInstaller first(QStringLiteral("braket.sty"), QString(), texRoot,
+                       QDir(workspace.path()).filePath(QStringLiteral("first")), fixture.verifier,
+                       QString(), 180000, &firstNetwork, nullptr);
+    QString error;
+    QVERIFY2(first.install(&error), qPrintable(error));
+    QCOMPARE(first.verifiedCatalog(), fixture.catalog);
+    QVERIFY(catalogRequests(firstNetwork.requests()) > 0);
+
+    InstallerResponses secondScenario(fixture, InstallerResponses::NetworkFailover);
+    FakeNetworkAccessManager secondNetwork([&secondScenario](const QUrl &url) {
+        return secondScenario.respond(url);
+    });
+    const QString storage = QDir(workspace.path()).filePath(QStringLiteral("second"));
+    TexInstaller second(QStringLiteral("braket.sty"), QString(), texRoot, storage, fixture.verifier,
+                        QString(), 180000, &secondNetwork, nullptr);
+    second.setVerifiedCatalog(first.verifiedCatalog());
+    QVERIFY2(second.install(&error), qPrintable(error));
+    QCOMPARE(catalogRequests(secondNetwork.requests()), 0);
+    QVERIFY(hasPackageRequests(secondNetwork.requests(), fixture.packages.first().name));
+    TexStore store(storage);
+    QVERIFY2(store.load(&error), qPrintable(error));
+    for (const TexCatalog::Package &package : fixture.packages)
+        QVERIFY2(store.installed().contains(package.name), qPrintable(package.name));
 }
 
 QTEST_GUILESS_MAIN(TexInstallerTests)

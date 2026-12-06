@@ -9,6 +9,17 @@ import "../PythonCompletion.js" as PythonCompletion
 
 Page {
     id: page
+    PageOnboarding {
+        id: editorOnboarding
+        hostPage: page
+        pageKey: "editor"
+        targets: ({
+            compile: { item: compileAction, flickable: editorAppBarScroller },
+            files: { item: filesAction, flickable: editorAppBarScroller },
+            source: { item: editor },
+            pdf: { item: pdfPane }
+        })
+    }
     allowedOrientations: Orientation.All
     property string projectId
     property string projectName
@@ -750,8 +761,8 @@ Page {
         typstMode: /\.typ$/i.test(page.currentFile)
         pythonMode: /\.py$/i.test(page.currentFile)
     }
-    backNavigation: !dirty && !documentClient.sourceBusy
-    forwardNavigation: !panes.sideBySide && !!attachedPdfPage && !documentClient.sourceBusy
+    backNavigation: !paneDivider.pressed && !mouseSource.contactActive && !dirty && !documentClient.sourceBusy
+    forwardNavigation: !paneDivider.pressed && !mouseSource.contactActive && !panes.sideBySide && !!attachedPdfPage && !documentClient.sourceBusy
     _clickablePageIndicators: !utilityPopupOpen
 
     function updatePdfNavigation() {
@@ -1659,18 +1670,22 @@ Page {
         id: externalPdf
     }
 
+    function syncEditorAt(x, y) {
+        if (!page.syncAllowed())
+            return
+        var index = editor._editor.positionAt(x, y)
+        if (index < 0)
+            return
+        var before = editor.text.substring(0, index).split("\n")
+        documentClient.syncSourceToPdf(page.projectId, page.currentFile,
+                                       before.length, before[before.length - 1].length)
+    }
+
     DoubleTapMonitor {
-        target: page.status === PageStatus.Active && page.started ? editor._editor : null
-        onDoubleTapped: {
-            if (!page.syncAllowed())
-                return
-            var index = editor._editor.positionAt(x, y)
-            if (index < 0)
-                return
-            var before = editor.text.substring(0, index).split("\n")
-            documentClient.syncSourceToPdf(page.projectId, page.currentFile,
-                                           before.length, before[before.length - 1].length)
-        }
+        target: page.status === PageStatus.Active && page.started && !editorOnboarding.visible
+                && !page.utilityPopupOpen ? editor._editor : null
+        mouseEnabled: false
+        onDoubleTapped: page.syncEditorAt(x, y)
     }
 
     Shortcut {
@@ -2647,8 +2662,70 @@ Page {
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             property bool sideBySide: overleafClient.twoPaneLayout && page.width > page.height
+            property real splitFraction: 0.5
+            readonly property real dividerWidth: Math.min(width, Theme.dp(16))
+            readonly property real availableWidth: Math.max(0, width - dividerWidth)
+            readonly property real minimumPaneWidth: Math.min(Theme.dp(160), availableWidth / 2)
+            readonly property real leftPaneWidth: Math.max(minimumPaneWidth,
+                Math.min(availableWidth - minimumPaneWidth, availableWidth * splitFraction))
             onSideBySideChanged: pdfNavigationTimer.restart()
 
+            MouseArea {
+                id: paneDivider
+                objectName: "paneDivider"
+                visible: panes.sideBySide
+                enabled: page.status === PageStatus.Active && !editorOnboarding.visible
+                x: panes.leftPaneWidth
+                width: panes.dividerWidth
+                height: panes.height
+                z: 4
+                cursorShape: Qt.SplitHCursor
+                hoverEnabled: true
+                preventStealing: true
+                onPositionChanged: {
+                    if (pressed && panes.availableWidth > 0) {
+                        var pos = mapToItem(panes, mouse.x, mouse.y).x
+                        panes.splitFraction = Math.max(panes.minimumPaneWidth,
+                            Math.min(panes.availableWidth - panes.minimumPaneWidth,
+                                     pos - panes.dividerWidth / 2)) / panes.availableWidth
+                    }
+                }
+                Rectangle {
+                    anchors.fill: parent
+                    color: page.editorBackground
+                    Rectangle {
+                        id: dividerStrip
+                        objectName: "paneDividerStrip"
+                        anchors.centerIn: parent
+                        width: Theme.dp(12)
+                        height: parent.height
+                        color: paneDivider.pressed || paneDivider.containsMouse ? Theme.highlightColor
+                               : Theme.colorScheme === Theme.LightOnDark ? "#666666" : "#888888"
+                        function linearChannel(channel) {
+                            return channel <= 0.04045 ? channel / 12.92
+                                                       : Math.pow((channel + 0.055) / 1.055, 2.4)
+                        }
+                        readonly property real luminance: 0.2126 * linearChannel(color.r)
+                                                           + 0.7152 * linearChannel(color.g)
+                                                           + 0.0722 * linearChannel(color.b)
+                        Row {
+                            objectName: "paneDividerGripRow"
+                            anchors.centerIn: parent
+                            spacing: Theme.dp(2)
+                            Repeater {
+                                model: 2
+                                Rectangle {
+                                    objectName: "paneDividerGrip"
+                                    width: Theme.dp(2)
+                                    height: Theme.dp(36)
+                                    radius: width / 2
+                                    color: dividerStrip.luminance > 0.179 ? "black" : "white"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             MouseArea {
                 anchors.fill: parent
                 z: 4.5
@@ -2658,10 +2735,14 @@ Page {
             SilicaFlickable {
                 id: codePane
                 objectName: "editorCodePane"
-                x: panes.sideBySide && overleafClient.pdfOnLeft ? panes.width / 2 : 0
-                width: panes.sideBySide ? panes.width / 2 : panes.width
+                x: panes.sideBySide && overleafClient.pdfOnLeft
+                   ? panes.leftPaneWidth + panes.dividerWidth : 0
+                width: panes.sideBySide
+                       ? (overleafClient.pdfOnLeft ? panes.availableWidth - panes.leftPaneWidth
+                                                  : panes.leftPaneWidth) : panes.width
                 height: panes.height
                 contentHeight: codeColumn.height
+                flickableDirection: Flickable.VerticalFlick
                 clip: true
                 Column {
                     id: codeColumn
@@ -2758,6 +2839,178 @@ Page {
                         color: Theme.colorScheme === Theme.LightOnDark ? "#dedede" : "#262626"
                         Binding { target: editor._editor; property: "persistentSelection"; value: true }
                         Binding { target: editor._editor; property: "readOnly"; value: page.offline }
+                        MouseSelectionMonitor {
+                            id: mouseSource
+                            target: editor._editor
+                            selectionArea: editorMouseSelection
+                            property bool diagnosticTracking: false
+                            function within(item, sceneX, sceneY) {
+                                var point = item.mapFromItem(null, sceneX, sceneY)
+                                return point.x >= 0 && point.y >= 0
+                                        && point.x < item.width && point.y < item.height
+                            }
+                            onInputObserved: {
+                                var inPane = within(codePane, x, y)
+                                if (kind === "mouse-press" || kind === "mouse-double" || kind === "touch-begin")
+                                    diagnosticTracking = codePane.visible && inPane
+                                if (!diagnosticTracking && !(codePane.visible && inPane))
+                                    return
+                                var areaOrigin = editorMouseSelection.mapToItem(null, 0, 0)
+                                recordDiagnostic("input=" + kind + " source=" + source + " button=" + button
+                                    + " scene=" + Math.round(x) + "," + Math.round(y)
+                                    + " area=" + Math.round(areaOrigin.x) + "," + Math.round(areaOrigin.y)
+                                    + "," + Math.round(editorMouseSelection.width) + "," + Math.round(editorMouseSelection.height)
+                                    + " hitArea=" + within(editorMouseSelection, x, y) + " hitPane=" + inPane
+                                    + " nativeMouse=" + nativeMouse + " areaVisible=" + editorMouseSelection.visible
+                                    + " areaEnabled=" + editorMouseSelection.enabled + " areaPressed=" + editorMouseSelection.pressed
+                                    + " pageStatus=" + page.status + " pageStarted=" + page.started
+                                    + " editorEnabled=" + editor.enabled + " onboarding=" + editorOnboarding.visible
+                                    + " utilityPopup=" + page.utilityPopupOpen
+                                    + " clipboardOpen=" + (!!editorMouseSelection.clipboardMenu && editorMouseSelection.clipboardMenu.opened)
+                                    + (kind.indexOf("touch-") === 0 ? " " + touchDiagnostic : ""))
+                                if (kind === "mouse-release" || kind === "touch-end")
+                                    diagnosticTracking = false
+                            }
+                            onPressDispatched: {
+                                if (diagnosticTracking)
+                                    recordDiagnostic("dispatch selectionGrabbed=" + selectionGrabbed
+                                                     + " grabberClass=" + grabberClass)
+                            }
+                        }
+                        Connections {
+                            target: page
+                            onOrientationChanged: {
+                                mouseSource.cancelContact()
+                                editorMouseSelection.resetGesture()
+                            }
+                        }
+                        MouseArea {
+                            id: editorMouseSelection
+                            objectName: "editorMouseSelection"
+                            parent: editor
+                            property point origin: {
+                                var editorX = editor._editor.x
+                                var editorY = editor._editor.y
+                                return editor._editor.mapToItem(editor, 0, 0)
+                            }
+                            x: origin.x
+                            y: origin.y
+                            width: editor._editor.width
+                            height: editor._editor.height
+                            z: 1
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            preventStealing: mouseSource.dragDirection === "select"
+                            enabled: page.status === PageStatus.Active
+                                     && page.started && editor.enabled && !editorOnboarding.visible
+                                     && !page.utilityPopupOpen && (!clipboardMenu || !clipboardMenu.opened)
+                            readonly property var clipboardMenu: editor.menu.length
+                                ? editor.menu[editor.menu.length - 1]._parentPopup : null
+                            property int anchorPosition: 0
+                            property bool extendingSelection: false
+                            property string gesture: ""
+                            function resetGesture() {
+                                gesture = ""
+                            }
+                            function positionAt(x, y) {
+                                return editor._editor.positionAt(
+                                            Math.max(0, Math.min(editor._editor.width - 1, x)),
+                                            Math.max(0, Math.min(editor._editor.height - 1, y)))
+                            }
+                            function openClipboard(x, y) {
+                                var point = mapToItem(editor, x, y)
+                                editorMenuAnchor.x = point.x
+                                editorMenuAnchor.y = point.y
+                                if (clipboardMenu)
+                                    clipboardMenu.open(editorMenuAnchor)
+                            }
+                            onPressed: {
+                                mouseSource.recordDiagnostic("area-pressed button=" + mouse.button
+                                                             + " accepted=" + mouse.accepted)
+                                if (mouse.button !== Qt.LeftButton)
+                                    return
+                                var position = positionAt(mouse.x, mouse.y)
+                                mouseSource.recordDiagnostic("area-position-valid=" + (position >= 0))
+                                if (position < 0)
+                                    return
+                                extendingSelection = !!(mouse.modifiers & Qt.ShiftModifier)
+                                anchorPosition = extendingSelection
+                                                 ? editor._editor.cursorPosition : position
+                                gesture = "pending"
+                            }
+                            onDoubleClicked: {
+                                if (mouse.button === Qt.LeftButton)
+                                    page.syncEditorAt(mouse.x, mouse.y)
+                            }
+                            onPressAndHold: {
+                                if (mouse.button !== Qt.LeftButton || gesture !== "pending")
+                                    return
+                                gesture = "menu"
+                                editor._editor.cursorPosition = anchorPosition
+                                editor._editor.forceActiveFocus()
+                                editor._editor.selectWord()
+                                openClipboard(mouse.x, mouse.y)
+                            }
+                            onPositionChanged: {
+                                if (!(mouse.buttons & Qt.LeftButton))
+                                    return
+                                if (gesture === "pending") {
+                                    if (mouseSource.dragDirection === "pending")
+                                        return
+                                    gesture = mouseSource.dragDirection
+                                    if (gesture === "select") {
+                                        codePane.cancelFlick()
+                                        editor._editor.cursorPosition = anchorPosition
+                                        editor._editor.forceActiveFocus()
+                                    }
+                                }
+                                if (gesture !== "select")
+                                    return
+                                var position = positionAt(mouse.x, mouse.y)
+                                if (position >= 0)
+                                    editor._editor.moveCursorSelection(position, TextInput.SelectCharacters)
+                            }
+                            onWheel: wheel.accepted = false
+                            onEnabledChanged: {
+                                if (!enabled) {
+                                    resetGesture()
+                                    mouseSource.cancelContact()
+                                }
+                            }
+                            onCanceled: {
+                                mouseSource.recordDiagnostic("area-canceled")
+                                resetGesture()
+                            }
+                            onReleased: {
+                                mouseSource.recordDiagnostic("area-released button=" + mouse.button
+                                                             + " accepted=" + mouse.accepted)
+                                if (mouse.button === Qt.LeftButton && gesture === "pending") {
+                                    var cursor = positionAt(mouse.x, mouse.y)
+                                    if (cursor >= 0) {
+                                        editor._editor.cursorPosition = extendingSelection ? anchorPosition : cursor
+                                        editor._editor.forceActiveFocus()
+                                        if (extendingSelection)
+                                            editor._editor.moveCursorSelection(cursor, TextInput.SelectCharacters)
+                                    }
+                                }
+                                resetGesture()
+                                if (mouse.button !== Qt.RightButton || mouse.x < 0 || mouse.y < 0
+                                        || mouse.x >= width || mouse.y >= height)
+                                    return
+                                var position = positionAt(mouse.x, mouse.y)
+                                if (position < 0)
+                                    return
+                                editor._editor.forceActiveFocus()
+                                if (position < editor.selectionStart || position > editor.selectionEnd)
+                                    editor._editor.cursorPosition = position
+                                openClipboard(mouse.x, mouse.y)
+                            }
+                        }
+                        Item {
+                            id: editorMenuAnchor
+                            parent: editor
+                            width: 1
+                            height: 1
+                        }
                         onTextChanged: {
                             page.doiNotice = ""
                             if (page.pythonFormatting)
@@ -3149,9 +3402,12 @@ Page {
                 objectName: "editorPdfPane"
                 parent: !panes.sideBySide && page.attachedPdfPage ? page.attachedPdfPage.contentHost : panes
                 visible: panes.sideBySide || !!page.attachedPdfPage
-                x: panes.sideBySide && !overleafClient.pdfOnLeft ? codePane.width : 0
+                x: panes.sideBySide && !overleafClient.pdfOnLeft
+                   ? panes.leftPaneWidth + panes.dividerWidth : 0
                 y: 0
-                width: panes.sideBySide ? panes.width - codePane.width : parent.width
+                width: panes.sideBySide
+                       ? (overleafClient.pdfOnLeft ? panes.leftPaneWidth
+                                                  : panes.availableWidth - panes.leftPaneWidth) : parent.width
                 height: parent.height
                 Column {
                     id: pdfHeader

@@ -121,6 +121,7 @@ bool TinyTeXService::startCompile(const QString &root, const QMap<QString, QByte
                   QStringLiteral("The calling application could not be authenticated."));
             return;
         }
+        m_progressOwner = message.service();
         compile(message, root, files, 0);
     });
     return false;
@@ -213,6 +214,21 @@ void TinyTeXService::identify(const QString &name, const QString &callerApp,
     });
 }
 
+QString TinyTeXService::GetPackageProgress(const QDBusMessage &message, QString &package, QString &detail,
+                                          quint64 &downloaded, quint64 &total) const
+{
+    package.clear();
+    detail.clear();
+    downloaded = total = 0;
+    if (m_packageProgress.isEmpty() || message.service() != m_progressOwner)
+        return QString();
+    package = m_packageProgress.at(1).toString();
+    detail = m_packageProgress.at(2).toString();
+    downloaded = m_packageProgress.at(3).toULongLong();
+    total = m_packageProgress.at(4).toULongLong();
+    return m_packageProgress.at(0).toString();
+}
+
 void TinyTeXService::packageStatus(const QDBusMessage &request, const QString &state,
                                     const QString &package, const QString &detail,
                                     quint64 downloaded, quint64 total)
@@ -220,13 +236,15 @@ void TinyTeXService::packageStatus(const QDBusMessage &request, const QString &s
     QDBusMessage signal = QDBusMessage::createTargetedSignal(
         request.service(), QStringLiteral("/ru/abedul/tinytex"),
         QStringLiteral("ru.abedul.tinytex"), QStringLiteral("PackageStatus"));
-    signal << state << package << detail << downloaded << total;
+    m_packageProgress = {state, package, detail, downloaded, total};
+    signal.setArguments(m_packageProgress);
     if (!m_bus.send(signal))
         qWarning("Could not send TinyTeX package status");
 }
 
 void TinyTeXService::compile(const QDBusMessage &request, const QString &root,
-                             const QMap<QString, QByteArray> &files, int attempt)
+                             const QMap<QString, QByteArray> &files, int attempt,
+                             const QByteArray &verifiedCatalog)
 {
     const qint64 remaining = RequestTimeoutMs - m_requestTime.elapsed();
     if (remaining <= 0) {
@@ -245,8 +263,8 @@ void TinyTeXService::compile(const QDBusMessage &request, const QString &root,
     }
     auto *job = new CompileJob(this);
     connect(job, &CompileJob::finished, this,
-            [this, job, request, root, files, attempt](bool ok, const QByteArray &pdf,
-                                                      const QString &log, const QString &error) {
+            [this, job, request, root, files, attempt, verifiedCatalog](
+                    bool ok, const QByteArray &pdf, const QString &log, const QString &error) {
         const QString missing = job->missingPackageFile();
         const QByteArray sync = job->syncData();
         const QString snapshotSource = job->syncSourceDirectory();
@@ -267,6 +285,7 @@ void TinyTeXService::compile(const QDBusMessage &request, const QString &root,
         auto *installer = new TexInstaller(missing, m_runtimeRoot, m_texRoot, m_storage,
                                            m_verifier, m_launcher,
                                            static_cast<int>(remaining), this);
+        installer->setVerifiedCatalog(verifiedCatalog);
         connect(installer, &TexInstaller::status, this,
                 [this, request](const QString &state, const QString &package, const QString &detail,
                                 quint64 downloaded, quint64 total) {
@@ -276,13 +295,14 @@ void TinyTeXService::compile(const QDBusMessage &request, const QString &root,
                 [this, installer, request, root, files, attempt, log, missing]() {
             const bool success = installer->succeeded();
             const QString error = installer->error();
+            const QByteArray catalog = installer->verifiedCatalog();
             installer->deleteLater();
             if (!success) {
                 reply(request, false, QByteArray(), log, error);
                 return;
             }
             packageStatus(request, QStringLiteral("retrying"), missing, QString(), 0, 0);
-            compile(request, root, files, attempt + 1);
+            compile(request, root, files, attempt + 1, catalog);
         });
         installer->start();
     });
@@ -304,5 +324,7 @@ void TinyTeXService::reply(const QDBusMessage &request, bool ok, const QByteArra
     QDBusMessage response = request.createReply(result);
     if (!m_bus.send(response))
         qWarning("Could not send TinyTeX compilation reply");
+    m_packageProgress.clear();
+    m_progressOwner.clear();
     m_busy = false;
 }

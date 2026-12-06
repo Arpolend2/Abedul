@@ -106,6 +106,16 @@ QString TexInstaller::error() const
     return m_error;
 }
 
+void TexInstaller::setVerifiedCatalog(const QByteArray &catalog)
+{
+    m_verifiedCatalog = catalog;
+}
+
+QByteArray TexInstaller::verifiedCatalog() const
+{
+    return m_verifiedCatalog;
+}
+
 void TexInstaller::run()
 {
     m_succeeded = install(&m_error);
@@ -162,13 +172,13 @@ bool TexInstaller::install(QString *error)
     emit status(QStringLiteral("resolving"), catalogName, QString(), 0, 0);
     QByteArray checksum;
     QByteArray signature;
-    QByteArray catalogBytes;
+    QByteArray catalogBytes = m_verifiedCatalog;
     const QString checksumPath = QDir(temporary.path()).filePath(QStringLiteral("texlive.tlpdb.sha512"));
     const QString signaturePath = checksumPath + QStringLiteral(".asc");
     const QString keyring = QDir(m_texRoot).filePath(QStringLiteral("tlpkg/gpg/pubring.gpg"));
-    bool catalogVerified = false;
+    bool catalogVerified = !catalogBytes.isEmpty();
     downloader.beginRetryGroup();
-    while (true) {
+    while (!catalogVerified) {
         if (!download(QStringLiteral("tlpkg/texlive.tlpdb.sha512"), catalogName,
                       QStringLiteral("tlpkg/texlive.tlpdb.sha512"), 1024, &checksum)
                 || !download(QStringLiteral("tlpkg/texlive.tlpdb.sha512.asc"), catalogName,
@@ -195,6 +205,7 @@ bool TexInstaller::install(QString *error)
     }
     if (!catalogVerified)
         return false;
+    m_verifiedCatalog = catalogBytes;
     TexCatalog catalog;
     if (!catalog.load(catalogBytes, error))
         return false;

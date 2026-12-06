@@ -75,7 +75,7 @@ class MemoryReply : public QNetworkReply
     bool m_unknownTotal = false;
 public:
     MemoryReply(const QNetworkRequest &request, const QByteArray &data, int status, bool hang, QObject *parent,
-                bool immediate = false, bool unknownTotal = false)
+                bool immediate = false, bool unknownTotal = false, int responseDelay = 0)
         : QNetworkReply(parent), m_data(data), m_unknownTotal(unknownTotal)
     {
         setRequest(request);
@@ -87,7 +87,7 @@ public:
         if (immediate) {
             setFinished(true);
         } else if (!hang) {
-            QTimer::singleShot(0, this, [this]() {
+            QTimer::singleShot(responseDelay, this, [this]() {
                 if (isFinished()) return;
                 const qint64 total = m_unknownTotal ? -1 : m_data.size();
                 emit downloadProgress(m_data.size() / 2, total);
@@ -131,13 +131,14 @@ public:
     bool hang = false;
     bool immediate = false;
     bool unknownTotal = false;
+    int responseDelay = 0;
 protected:
     QNetworkReply *createRequest(Operation, const QNetworkRequest &request, QIODevice *) override
     {
         requested.append(request.url().toString());
         const QString name = request.url().fileName();
         return new MemoryReply(request, archives.value(name), archives.contains(name) ? 200 : 404,
-                               hang, this, immediate, unknownTotal);
+                               hang, this, immediate, unknownTotal, responseDelay);
     }
 };
 }
@@ -603,6 +604,28 @@ private slots:
         invalid.start(m_launcher, m_runtime, "../main.typ", {{"../main.typ", "= Test"}});
         QCOMPARE(invalidFinished.at(0).at(3).toString(), QString("invalid-input"));
     }
+    void cacheSizeReader()
+    {
+        QTemporaryDir cache;
+        QVERIFY(cache.isValid());
+        write(QDir(cache.path()).filePath("one.tar.gz"), "123456");
+        write(QDir(cache.path()).filePath("packages.lock"), "ignored");
+        CacheSizeReader reader(this);
+        qint64 size = -2;
+        const auto done = [&size](qint64 value) { size = value; };
+        reader.start(cache.path(), QStringLiteral("packages.lock"), done);
+        QTRY_COMPARE(size, qint64(6));
+        size = -2;
+        reader.start(cache.path(), QStringLiteral("packages.lock"), done);
+        reader.start(QDir(cache.path()).filePath("missing"), QStringLiteral("packages.lock"), done);
+        QCoreApplication::processEvents();
+        QCOMPARE(size, qint64(0));
+#if defined(Q_OS_UNIX)
+        QVERIFY(QFile::link(cache.path(), QDir(cache.path()).filePath("unsafe")));
+        reader.start(cache.path(), QStringLiteral("packages.lock"), done);
+        QTRY_COMPARE(size, qint64(-1));
+#endif
+    }
     void dbusContractAndIdentity()
     {
         write(m_launcher, "#!/bin/sh\nprintf '%%PDF-1.7\\nfixture' > \"$2/output/abedul.pdf\"\n", true);
@@ -656,7 +679,23 @@ private slots:
                                QStringLiteral("ru.abedul.typst"), QStringLiteral("PackageStatus"),
                                &statusReceiver,
                                SLOT(receive(QString,QString,QString,quint64,quint64))));
-        const QDBusMessage packageCompile = call(client, "Compile", args);
+        packageNetwork.responseDelay = 1000;
+        QDBusMessage packageRequest = QDBusMessage::createMethodCall(QStringLiteral("ru.abedul.typst"),
+            QStringLiteral("/ru/abedul/typst"), QStringLiteral("ru.abedul.typst"), QStringLiteral("Compile"));
+        packageRequest.setArguments(args);
+        QDBusPendingCallWatcher pendingCompile(client.asyncCall(packageRequest, 10000));
+        QTRY_VERIFY(!dbusProgress.isEmpty());
+        const QDBusMessage ownerProgress = call(client, "GetPackageProgress", {});
+        QCOMPARE(ownerProgress.signature(), QString("ssstt"));
+        QCOMPARE(ownerProgress.arguments().at(0).toString(), QString("downloading"));
+        QCOMPARE(ownerProgress.arguments().at(1).toString(), QString("test:0.1.0"));
+        const QVariantList emptyProgress{QString(), QString(), QString(), qulonglong(0), qulonglong(0)};
+        const auto observer = QDBusConnection::connectToBus(QDBusConnection::SessionBus, "progress-observer");
+        QCOMPARE(call(observer, "GetPackageProgress", {}).arguments(), emptyProgress);
+        QDBusConnection::disconnectFromBus("progress-observer");
+        QTRY_VERIFY(pendingCompile.isFinished());
+        const QDBusMessage packageCompile = pendingCompile.reply();
+        QCOMPARE(call(client, "GetPackageProgress", {}).arguments(), emptyProgress);
         QCOMPARE(packageCompile.signature(), QString("bayss"));
         QVERIFY(packageCompile.arguments().at(0).toBool());
         QVERIFY(dbusProgress.size() >= 5);

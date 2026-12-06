@@ -9,147 +9,154 @@ ApplicationWindow {
             id: page
             objectName: "infoPage"
             allowedOrientations: Orientation.All
-            property bool confirmingClear: false
             property string cacheMessage: ""
 
+            function isRussian() { return Qt.locale().name.substring(0, 2) === "ru" }
+            function formatBytes(bytes) {
+                var value = Number(bytes)
+                var units = isRussian() ? ["Б", "КиБ", "МиБ", "ГиБ"] : ["B", "KiB", "MiB", "GiB"]
+                var unit = 0
+                while (value >= 1024 && unit < units.length - 1) {
+                    value /= 1024
+                    unit++
+                }
+                return value.toLocaleString(Qt.locale(), "f", unit === 0 ? 0 : 1) + " " + units[unit]
+            }
+            function openClearCacheDialog() {
+                if (!cacheController.busy)
+                    pageStack.push(clearCacheDialog)
+            }
+            onStatusChanged: if (status === PageStatus.Active) cacheController.refreshSize()
+            Timer {
+                interval: 5000
+                repeat: true
+                running: page.status === PageStatus.Active && !cacheController.busy && !cacheController.sizeLoading
+                onTriggered: cacheController.refreshSize()
+            }
+
+            Component {
+                id: clearCacheDialog
+                Dialog {
+                    objectName: "clearCacheDialog"
+                    allowedOrientations: Orientation.All
+                    canAccept: !cacheController.busy
+                    onAccepted: {
+                        page.cacheMessage = ""
+                        cacheController.clear()
+                    }
+                    SilicaFlickable {
+                        objectName: "cacheDialogScroll"
+                        anchors.fill: parent
+                        contentHeight: dialogColumn.height + Theme.paddingLarge
+                        VerticalScrollDecorator {}
+                        Column {
+                            id: dialogColumn
+                            width: parent.width
+                            spacing: Theme.paddingLarge
+                            DialogHeader {
+                                title: page.isRussian() ? "Очистить кэш зависимостей?" : "Clear dependency cache?"
+                                acceptText: page.isRussian() ? "Удалить" : "Clear"
+                            }
+                            Label {
+                                objectName: "clearCachePrompt"
+                                x: Theme.horizontalPageMargin
+                                width: parent.width - 2 * x
+                                wrapMode: Text.Wrap
+                                text: page.isRussian()
+                                      ? "Удалить загруженные зависимости? Проекты и встроенный TinyTeX не будут затронуты."
+                                      : "Remove downloaded dependencies? Projects and the bundled TinyTeX will not be affected."
+                            }
+                        }
+                    }
+                }
+            }
             Connections {
                 target: cacheController
                 onFinished: {
-                    page.confirmingClear = false
-                    if (ok) {
-                        page.cacheMessage = "Кэш зависимостей очищен."
-                    } else if (error === "busy") {
-                        page.cacheMessage = "Дождитесь окончания компиляции и попробуйте снова."
-                    } else if (error === "unauthorized") {
-                        page.cacheMessage = "Не удалось подтвердить доступ к службе плагина."
-                    } else if (error === "storage") {
-                        page.cacheMessage = "Не удалось полностью очистить кэш зависимостей."
-                    } else {
-                        page.cacheMessage = "Не удалось связаться со службой плагина."
-                    }
+                    if (ok)
+                        page.cacheMessage = page.isRussian() ? "Кэш зависимостей очищен." : "Dependency cache cleared."
+                    else if (error === "busy")
+                        page.cacheMessage = page.isRussian() ? "Дождитесь окончания компиляции и попробуйте снова." : "Wait for compilation to finish and try again."
+                    else if (error === "unauthorized")
+                        page.cacheMessage = page.isRussian() ? "Не удалось подтвердить доступ к службе плагина." : "Could not authenticate access to the plugin service."
+                    else if (error === "storage")
+                        page.cacheMessage = page.isRussian() ? "Не удалось полностью очистить кэш зависимостей." : "Could not fully clear the dependency cache."
+                    else
+                        page.cacheMessage = page.isRussian() ? "Не удалось связаться со службой плагина." : "Could not contact the plugin service."
+                    cacheController.refreshSize()
                 }
             }
             SilicaFlickable {
                 objectName: "infoScroll"
                 anchors.fill: parent
-                contentHeight: content.height
+                contentHeight: content.height + Theme.paddingLarge
+                PullDownMenu {
+                    MenuItem {
+                        objectName: "clearCacheMenuItem"
+                        text: page.isRussian() ? "Очистить кэш" : "Clear cache"
+                        enabled: !cacheController.busy
+                        onClicked: page.openClearCacheDialog()
+                    }
+                }
                 VerticalScrollDecorator {}
-
-                Item {
+                Column {
                     id: content
                     objectName: "infoContent"
                     width: parent.width
-                    height: cacheControls.y + cacheControls.height + Theme.paddingLarge
-
-                    PageHeader {
-                        id: header
-                        title: Qt.locale().name.substring(0, 2) === "ru"
-                               ? "Плагин TinyTeX" : "TinyTeX Plugin"
-                    }
-
+                    spacing: Theme.paddingLarge
+                    PageHeader { title: page.isRussian() ? "Плагин TinyTeX" : "TinyTeX Plugin" }
                     Label {
-                        id: description
                         objectName: "description"
-                        anchors.top: header.bottom
-                        anchors.topMargin: Theme.paddingLarge
                         x: Theme.horizontalPageMargin
                         width: parent.width - 2 * x
-                        text: "Плагин для офлайн-компиляции LaTeX-проектов в Abedul."
                         wrapMode: Text.Wrap
+                        text: page.isRussian() ? "Офлайн-компиляция LaTeX-проектов в Abedul." : "Offline compilation of LaTeX projects in Abedul."
                     }
-
-                    Column {
-                        id: cacheControls
-                        objectName: "cacheControls"
-                        anchors.top: instructions.bottom
-                        anchors.topMargin: Theme.paddingLarge
-                        x: Theme.horizontalPageMargin
-                        width: parent.width - 2 * x
-                        spacing: Theme.paddingMedium
-
-                        Label {
-                            width: parent.width
-                            text: "Загруженные зависимости можно удалить. При следующей компиляции они будут скачаны заново."
-                            wrapMode: Text.Wrap
-                            color: Theme.secondaryColor
-                        }
-
-                        Button {
-                            objectName: "clearCacheButton"
-                            width: Math.min(implicitWidth, parent.width)
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: "Очистить кэш зависимостей"
-                            visible: !page.confirmingClear
-                            enabled: !cacheController.busy
-                            onClicked: {
-                                page.cacheMessage = ""
-                                page.confirmingClear = true
-                            }
-                        }
-
-                        Label {
-                            width: parent.width
-                            visible: page.confirmingClear
-                            text: "Удалить все загруженные зависимости?"
-                            wrapMode: Text.Wrap
-                        }
-
-                        Button {
-                            objectName: "confirmClearButton"
-                            width: Math.min(implicitWidth, parent.width)
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: "Удалить"
-                            visible: page.confirmingClear
-                            enabled: !cacheController.busy
-                            onClicked: cacheController.clear()
-                        }
-
-                        Button {
-                            width: Math.min(implicitWidth, parent.width)
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: "Отмена"
-                            visible: page.confirmingClear
-                            enabled: !cacheController.busy
-                            onClicked: page.confirmingClear = false
-                        }
-
-                        Label {
-                            objectName: "cacheMessage"
-                            width: parent.width
-                            visible: page.cacheMessage.length > 0
-                            text: page.cacheMessage
-                            wrapMode: Text.Wrap
-                        }
-                    }
-
-                    SectionHeader {
-                        id: section
-                        anchors.top: description.bottom
-                        anchors.topMargin: Theme.paddingLarge
-                        text: "О плагине"
-                    }
-
+                    SectionHeader { text: page.isRussian() ? "О плагине" : "About the plugin" }
                     Label {
-                        id: details
                         objectName: "details"
-                        anchors.top: section.bottom
-                        anchors.topMargin: Theme.paddingLarge
                         x: Theme.horizontalPageMargin
                         width: parent.width - 2 * x
-                        text: "Движок: pdfLaTeX\nДистрибутив: TinyTeX-1, TeX Live 2026\nВерсия плагина: 0.1.0\nАрхитектура: ARM64"
                         wrapMode: Text.Wrap
                         color: Theme.secondaryColor
+                        text: page.isRussian() ? "Движок: pdfLaTeX\nДистрибутив: TinyTeX-1, TeX Live 2026\nВерсия плагина: 0.1.0"
+                                               : "Engine: pdfLaTeX\nDistribution: TinyTeX-1, TeX Live 2026\nPlugin version: 0.1.0"
                     }
-
                     Label {
-                        id: instructions
                         objectName: "instructions"
-                        anchors.top: details.bottom
-                        anchors.topMargin: Theme.paddingLarge
                         x: Theme.horizontalPageMargin
                         width: parent.width - 2 * x
-                        text: "Для компиляции откройте локальный проект в Abedul."
                         wrapMode: Text.Wrap
+                        text: page.isRussian() ? "Для компиляции откройте локальный проект в Abedul." : "Open a local project in Abedul to compile it."
+                    }
+                    SectionHeader { text: page.isRussian() ? "Кэш" : "Cache" }
+                    Label {
+                        objectName: "cacheSize"
+                        x: Theme.horizontalPageMargin
+                        width: parent.width - 2 * x
+                        wrapMode: Text.Wrap
+                        text: (page.isRussian() ? "Размер кэша: " : "Cache size: ")
+                              + (cacheController.sizeLoading ? (page.isRussian() ? "подсчёт…" : "calculating…")
+                                 : cacheController.cacheSize < 0 ? (page.isRussian() ? "недоступен" : "unavailable")
+                                 : page.formatBytes(cacheController.cacheSize))
+                    }
+                    Label {
+                        objectName: "cacheDescription"
+                        x: Theme.horizontalPageMargin
+                        width: parent.width - 2 * x
+                        wrapMode: Text.Wrap
+                        color: Theme.secondaryColor
+                        text: page.isRussian() ? "Загруженные зависимости можно удалить через меню. При необходимости они будут скачаны снова."
+                                               : "Downloaded dependencies can be cleared from the menu and downloaded again when needed."
+                    }
+                    Label {
+                        objectName: "cacheMessage"
+                        x: Theme.horizontalPageMargin
+                        width: parent.width - 2 * x
+                        visible: text.length > 0
+                        height: visible ? implicitHeight : 0
+                        wrapMode: Text.Wrap
+                        text: page.cacheMessage
                     }
                 }
             }

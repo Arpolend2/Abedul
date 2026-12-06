@@ -97,29 +97,38 @@ ApplicationWindow {
     auto *bar = progress->findChild<QQuickItem *>(QStringLiteral("compileDownloadBar"));
     auto *busy = progress->findChild<QQuickItem *>(QStringLiteral("compileBusyIndicator"));
     QVERIFY(label && bytes && bar && busy);
+    QCOMPARE(progress->property("z").toDouble(), 3.0);
     QCOMPARE(label->property("text").toString(), QStringLiteral("Compiling…"));
     const QString name = typst ? QStringLiteral("@preview/cetz:0.3.4") : QStringLiteral("braket");
     emit source.packageProgress(QStringLiteral("downloading"), name, QString(), 25, 100);
     QVERIFY(label->property("text").toString().contains(name));
-    QCOMPARE(bytes->property("text").toString(), QStringLiteral("25 / 100 bytes"));
+    const auto megabytes = [](qint64 value) { return QLocale().toString(value / 1000000.0, 'f', 2); };
+    QCOMPARE(bytes->property("text").toString(),
+             QStringLiteral("%1 / %2 MB").arg(megabytes(25), megabytes(100)));
     QVERIFY(bytes->isVisible() && bar->isVisible());
+    QVERIFY(progress->isVisible());
     QVERIFY(!busy->isVisible());
     QCOMPARE(bar->property("value").toDouble() / bar->property("maximumValue").toDouble(), 0.25);
     emit source.packageProgress(QStringLiteral("downloading"), name, QString(), 3178496, 21110022);
     QCOMPARE(bytes->property("text").toString(),
-             QStringLiteral("%1 / %2 bytes").arg(QLocale().toString(qlonglong(3178496)))
-                                            .arg(QLocale().toString(qlonglong(21110022))));
+             QStringLiteral("%1 / %2 MB").arg(megabytes(3178496), megabytes(21110022)));
     renderControl.polishItems();
     QVERIFY(QRectF(QPointF(0, 0), size).contains(progress->mapRectToScene(progress->boundingRect())));
     QVERIFY(progress->boundingRect().contains(label->mapRectToItem(progress, label->boundingRect())));
     QVERIFY(progress->boundingRect().contains(bytes->mapRectToItem(progress, bytes->boundingRect())));
 
-    emit source.packageProgress(QStringLiteral("downloading"), name, QString(), 27, 0);
-    QCOMPARE(bytes->property("text").toString(), QStringLiteral("27 bytes"));
+    progress->setProperty("compiling", false);
+    QVERIFY(progress->isVisible());
+    QVERIFY(bytes->isVisible());
+    progress->setProperty("compiling", true);
+
+    emit source.packageProgress(QStringLiteral("downloading"), name, QString(), 2000000, 0);
+    QCOMPARE(bytes->property("text").toString(), QStringLiteral("%1 MB").arg(megabytes(2000000)));
     QVERIFY(!bar->isVisible() && busy->isVisible());
     emit source.packageProgress(QStringLiteral("downloading"), QStringLiteral("second-package"), QString(), 0, 200);
     QVERIFY(label->property("text").toString().contains(QStringLiteral("second-package")));
-    QCOMPARE(bytes->property("text").toString(), QStringLiteral("0 / 200 bytes"));
+    QCOMPARE(bytes->property("text").toString(),
+             QStringLiteral("%1 / %2 MB").arg(megabytes(0), megabytes(200)));
     QCOMPARE(bar->property("value").toDouble(), 0.0);
     if (!typst) {
         emit source.packageProgress(QStringLiteral("downloading"), QStringLiteral("TeX Live catalog"),

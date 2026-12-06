@@ -9,8 +9,8 @@
     <message><source>Downloading %1…</source><translation>Загрузка %1…</translation></message>
     <message><source>Compiling…</source><translation>Компиляция…</translation></message>
     <message><source>Saving…</source><translation>Сохранение…</translation></message>
-    <message><source>%1 / %2 bytes</source><translation>%1 / %2 байт</translation></message>
-    <message><source>%1 bytes</source><translation>%1 байт</translation></message>
+    <message><source>%1 / %2 MB</source><translation>%1 / %2 МБ</translation></message>
+    <message><source>%1 MB</source><translation>%1 МБ</translation></message>
 </context>
 <context>
     <name>LocalProjects</name>
@@ -1285,7 +1285,37 @@
     </message>
 </context>
 <context>
+    <name>PluginInstaller</name>
+    <message><source>The download timed out.</source><translation>Время ожидания загрузки истекло.</translation></message>
+    <message><source>This build has no supported package identity or architecture.</source><translation>В этой сборке не определена поддерживаемая версия пакета или архитектура.</translation></message>
+    <message><source>Checking the matching GitHub release…</source><translation>Поиск соответствующего релиза на GitHub…</translation></message>
+    <message><source>The release returned an unsafe or excessive redirect.</source><translation>Релиз вернул небезопасное перенаправление или слишком много перенаправлений.</translation></message>
+    <message><source>Release metadata is too large.</source><translation>Метаданные релиза слишком велики.</translation></message>
+    <message><source>The package is too large or could not be saved.</source><translation>Пакет слишком велик или его не удалось сохранить.</translation></message>
+    <message><source>GitHub request failed: %1</source><translation>Ошибка запроса к GitHub: %1</translation></message>
+    <message><source>Package size or SHA-256 does not match GitHub metadata.</source><translation>Размер или SHA-256 пакета не соответствует метаданным GitHub.</translation></message>
+    <message><source>Could not save the verified package.</source><translation>Не удалось сохранить проверенный пакет.</translation></message>
+    <message><source>Package downloaded and verified. Open it to install.</source><translation>Пакет загружен и проверен. Откройте его для установки.</translation></message>
+    <message><source>GitHub returned incomplete or invalid release metadata.</source><translation>GitHub вернул неполные или некорректные метаданные релиза.</translation></message>
+    <message><source>No unique matching app and plugin packages exist in this release (%1).</source><translation>В этом релизе нет единственных соответствующих пакетов приложения и плагина (%1).</translation></message>
+    <message><source>The plugin package has missing or invalid integrity metadata.</source><translation>В метаданных пакета отсутствуют или некорректны данные проверки целостности.</translation></message>
+    <message><source>The Downloads folder is unavailable.</source><translation>Папка «Загрузки» недоступна.</translation></message>
+    <message><source>Could not write to the Downloads folder.</source><translation>Не удалось записать файл в папку «Загрузки».</translation></message>
+    <message><source>Downloading plugin…</source><translation>Загрузка плагина…</translation></message>
+    <message><source>Download cancelled.</source><translation>Загрузка отменена.</translation></message>
+</context>
+<context>
     <name>SettingsPage</name>
+    <message><source>Plugins</source><translation>Плагины</translation></message>
+    <message><source>Compile LaTeX projects on your device.</source><translation>Компиляция проектов LaTeX на устройстве.</translation></message>
+    <message><source>Compile Typst projects on your device.</source><translation>Компиляция проектов Typst на устройстве.</translation></message>
+    <message><source>Run Python files and code blocks.</source><translation>Запуск файлов и блоков кода Python.</translation></message>
+    <message><source>Download</source><translation>Скачать</translation></message>
+    <message><source>Cancel</source><translation>Отмена</translation></message>
+    <message><source>Open package</source><translation>Открыть пакет</translation></message>
+    <message><source>Package opened. Confirm installation in the system installer.</source><translation>Пакет открыт. Подтвердите установку в системном установщике.</translation></message>
+    <message><source>Could not open package: %1. Open it from Downloads in Files.</source><translation>Не удалось открыть пакет: %1. Откройте его в папке «Загрузки» через «Файлы».</translation></message>
+    <message><source>If no installer opens, find the downloaded RPM in Downloads using Files and choose Install: %1</source><translation>Если установщик не открылся, найдите RPM в папке «Загрузки» через «Файлы» и выберите «Установить»: %1</translation></message>
     <message><source>BibTeX from DOI</source><translation>BibTeX по DOI</translation></message>
     <message><source>Editor toolbar</source><translation>Панель редактора</translation></message>
     <message><source>Tap a button to move it between the editor toolbar and More. Swipe or use the arrows to see all buttons.</source><translation>Нажмите на кнопку, чтобы переместить её между панелью редактора и меню «Ещё». Пролистайте панель или используйте стрелки, чтобы увидеть все кнопки.</translation></message>
@@ -1331,33 +1361,15 @@
     <message><source>Source repository</source><translation>Репозиторий исходного кода</translation></message>
     <message><source>Could not open the link.</source><translation>Не удалось открыть ссылку.</translation></message>
     <message><source>What's new in this version</source><translation>Что нового в этой версии</translation></message>
-    <message><source>In this version, Abedul goes beyond being an Overleaf client: local projects and plugins for LaTeX, Typst and Python have been added.
-
-- LaTeX on your device. Create and edit local projects and compile PDFs with the TinyTeX plugin. Two-way navigation between source and PDF is available through SyncTeX.
-- Typst support. A new plugin lets you create and compile Typst projects directly on your device. Syntax highlighting, completion and navigation to compilation errors have been added.
-- Python execution. With the Python plugin, run files and code blocks inside LaTeX and Typst documents with Ctrl+P. Output is displayed in the preview area. Syntax highlighting and completion are available for .py files.
-- Exchange projects with Overleaf. Save a cloud project on your device and upload changes from its linked local copy back to the server.
-- BibTeX from DOI. Get bibliography entries through a dedicated dialog, or type a DOI directly in a .bib file and accept the ready suggestion with Tab.
-- Customizable editor. Choose a separate-page or two-pane layout, place the PDF on the left or right, and move unwanted toolbar actions to the More menu.
-- Easier file management. Create files and folders, open .tex and .py files from other applications, import them into projects, and use consistently styled local and cloud file lists.
-- Fixes. Improved fresh sign-in and cookie clearing, saved-server removal and local project restoration.
-
-The TinyTeX, Typst and Python plugins are installed separately.
-
-Important when upgrading from 2.0.0: the package identifier has changed. Version 2.1.0 installs separately from the previous version; accounts, settings and local data are not migrated automatically.</source><translation>В этой версии Abedul выходит за рамки клиента Overleaf: добавлены локальные проекты и поддержка плагинов для LaTeX, Typst и Python.
-
-- LaTeX на устройстве. Создавайте и редактируйте локальные проекты, собирайте PDF через плагин TinyTeX. Доступен двусторонний переход между исходником и PDF с помощью SyncTeX.
-- Поддержка Typst. Новый плагин позволяет создавать и собирать Typst-проекты прямо на устройстве. Добавлены подсветка синтаксиса, автодополнение и переход к месту ошибки компиляции.
-- Выполнение Python. С плагином Python запускайте файлы и блоки кода внутри LaTeX- и Typst-документов сочетанием Ctrl+P. Результат отображается в области предпросмотра. Для .py доступны подсветка и автодополнение.
-- Обмен проектами с Overleaf. Сохраняйте облачный проект на устройстве и загружайте изменения связанной локальной копии обратно на сервер.
-- BibTeX по DOI. Получайте библиографические записи через отдельный диалог или вводите DOI прямо в .bib и принимайте готовую подсказку клавишей Tab.
-- Настраиваемый редактор. Выбирайте раздельный или двухпанельный режим, размещайте PDF слева или справа и убирайте ненужные действия панели инструментов в меню «Ещё».
-- Удобнее работать с файлами. Добавлены создание файлов и папок, открытие .tex и .py из других приложений, импорт в проекты и единое оформление локального и облачного файловых списков.
-- Исправления. Улучшены повторный вход и очистка cookies, удаление сохранённых серверов и восстановление локальных проектов.
-
-Плагины TinyTeX, Typst и Python устанавливаются отдельно.
-
-Важно при обновлении с 2.0.0: изменён идентификатор пакета. Версия 2.1.0 устанавливается отдельно от прежней; аккаунты, настройки и локальные данные автоматически не переносятся.</translation></message>
+    <message><source>- Onboarding for new users;
+- Download plugins from GitHub through settings;
+- Draggable divider between the editor and PDF;
+- Fixed text selection with a mouse and finger; it now works like on a PC;
+- Download progress for TinyTeX and Typst dependencies during the first compilation;</source><translation>- обучение для новых пользователей;
+- загрузка плагинов из настроек из GitHub;
+- перетаскиваемый разделитель редактора и PDF;
+- исправлено выделение текста мышью и пальцем, теперь работает как на ПК;
+- отображение прогресса загрузки зависимостей TinyTeX и Typst при первой компиляции;</translation></message>
     <message><source>References and third-party components</source><translation>Использованные материалы и сторонние компоненты</translation></message>
     <message><source>This list also includes components of the separately installed TinyTeX, Typst and Python plugins. License notices are included with the corresponding components.</source><translation>В список также включены компоненты отдельно устанавливаемых плагинов TinyTeX, Typst и Python. Лицензионные уведомления поставляются вместе с соответствующими компонентами.</translation></message>
     <message><source>References and third-party components:</source><translation>Использованные материалы и сторонние компоненты:</translation></message>
@@ -1697,5 +1709,82 @@ Important when upgrading from 2.0.0: the package identifier has changed. Version
     <message><source>Get BibTeX</source><translation>Получить BibTeX</translation></message>
     <message><source>Loading BibTeX…</source><translation>Загрузка BibTeX…</translation></message>
     <message><source>The citation key already exists. Using %1.</source><translation>Такой ключ цитирования уже существует. Используется %1.</translation></message>
+</context>
+<context>
+    <name>PageOnboarding</name>
+    <message><source>Enter your Overleaf server address here.</source><translation>Введите адрес сервера Overleaf.</translation></message>
+    <message><source>Sign in to the selected server.</source><translation>Войдите на выбранный сервер.</translation></message>
+    <message><source>Open projects stored on this device.</source><translation>Откройте проекты на устройстве.</translation></message>
+    <message><source>Sign in on the server's web page.</source><translation>Войдите на веб-странице сервера.</translation></message>
+    <message><source>After signing in, tap here to open your projects.</source><translation>После входа нажмите здесь, чтобы открыть проекты.</translation></message>
+    <message><source>Create a new cloud project.</source><translation>Создайте новый облачный проект.</translation></message>
+    <message><source>Switch between active and archived projects.</source><translation>Переключайтесь между активными и архивными проектами.</translation></message>
+    <message><source>Open the trash to restore or delete projects.</source><translation>Откройте корзину, чтобы восстановить или удалить проекты.</translation></message>
+    <message><source>Tap a project to open it. Long-press for project actions.</source><translation>Нажмите на проект, чтобы открыть его. Удерживайте для дополнительных действий.</translation></message>
+    <message><source>Open application settings.</source><translation>Откройте настройки приложения.</translation></message>
+    <message><source>Create a project on the device.</source><translation>Создайте проект на устройстве.</translation></message>
+    <message><source>Create a file or folder in this project.</source><translation>Создайте файл или папку в проекте.</translation></message>
+    <message><source>Upload files to the current folder.</source><translation>Загрузите файлы в текущую папку.</translation></message>
+    <message><source>Import files into the current folder.</source><translation>Импортируйте файлы в текущую папку.</translation></message>
+    <message><source>Open a file or folder. Long-press an item for more actions.</source><translation>Откройте файл или папку. Удерживайте элемент для дополнительных действий.</translation></message>
+    <message><source>Edit your document here.</source><translation>Редактируйте документ здесь.</translation></message>
+    <message><source>Save and compile the document to update the PDF.</source><translation>Сохраните и скомпилируйте документ, чтобы обновить PDF.</translation></message>
+    <message><source>Open the project's files and folders.</source><translation>Откройте файлы и папки проекта.</translation></message>
+    <message><source>View the compiled PDF here.</source><translation>Просматривайте готовый PDF здесь.</translation></message>
+    <message><source>Choose the editor and PDF layout for landscape.</source><translation>Выберите расположение редактора и PDF для горизонтального экрана.</translation></message>
+    <message><source>Choose which actions appear in the editor toolbar.</source><translation>Выберите действия на панели редактора.</translation></message>
+    <message><source>Download optional plugins for local tools.</source><translation>Загрузите дополнительные плагины для локальных инструментов.</translation></message>
+    <message><source>Read messages here. Pull down to refresh.</source><translation>Читайте сообщения здесь. Потяните вниз для обновления.</translation></message>
+    <message><source>Write and send a message.</source><translation>Напишите и отправьте сообщение.</translation></message>
+    <message><source>Select a thread to read and reply. Pull down to refresh.</source><translation>Выберите обсуждение для чтения и ответа. Потяните вниз для обновления.</translation></message>
+    <message><source>Write a reply to the selected thread.</source><translation>Напишите ответ в выбранном обсуждении.</translation></message>
+    <message><source>Browse recent changes. Tap an available location to open it.</source><translation>Просматривайте недавние изменения. Нажмите на доступное место, чтобы открыть его.</translation></message>
+    <message><source>View and manage project collaborators.</source><translation>Просматривайте участников проекта и управляйте ими.</translation></message>
+    <message><source>Invite a collaborator by email.</source><translation>Пригласите участника по электронной почте.</translation></message>
+    <message><source>Sign in here to connect your OpenRouter account.</source><translation>Войдите здесь, чтобы подключить учётную запись OpenRouter.</translation></message>
+    <message><source>Choose a name for a new project.</source><translation>Выберите название нового проекта.</translation></message>
+    <message><source>Create a cloud project or add the file to an open one.</source><translation>Создайте облачный проект или добавьте файл в открытый проект.</translation></message>
+    <message><source>Create or update a project on the device.</source><translation>Создайте или обновите проект на устройстве.</translation></message>
+    <message><source>Insert the Python code at the cursor.</source><translation>Вставьте код Python в позицию курсора.</translation></message>
+    <message><source>Add the file and insert a listing reference.</source><translation>Добавьте файл и вставьте ссылку на листинг.</translation></message>
+    <message><source>Back</source><translation>Назад</translation></message>
+    <message><source>Next</source><translation>Далее</translation></message>
+    <message><source>Done</source><translation>Готово</translation></message>
+    <message><source>Skip page</source><translation>Пропустить</translation></message>
+    <message><source>Disable all</source><translation>Отключить всё</translation></message>
+    <message><source>Welcome to Abedul</source><translation>Добро пожаловать в Abedul</translation></message>
+    <message><source>Enter a server address to sign in, open a saved account, or choose On device to work locally. Saved servers and accounts can be deleted here.</source><translation>Введите адрес сервера для входа, откройте сохранённую учётную запись или выберите «На устройстве» для локальной работы. Здесь также можно удалить сохранённые серверы и учётные записи.</translation></message>
+    <message><source>Sign in</source><translation>Вход</translation></message>
+    <message><source>Sign in on the server's web page, then tap Continue after sign-in to open your projects.</source><translation>Войдите на веб-странице сервера, затем нажмите «Продолжить после входа», чтобы открыть проекты.</translation></message>
+    <message><source>Cloud projects</source><translation>Облачные проекты</translation></message>
+    <message><source>Open a project to edit it. Use the page actions to create a project or open settings; project actions let you manage or save projects on the device.</source><translation>Откройте проект для редактирования. Действия страницы позволяют создать проект или открыть настройки, а действия проекта — управлять им или сохранить его на устройстве.</translation></message>
+    <message><source>Projects on device</source><translation>Проекты на устройстве</translation></message>
+    <message><source>Open a project to edit it. Use the page actions to create a project or open settings; project actions let you manage local projects.</source><translation>Откройте проект для редактирования. С помощью действий страницы можно создать проект или открыть настройки, а с помощью действий проекта — управлять локальными проектами.</translation></message>
+    <message><source>Cloud project files</source><translation>Файлы облачного проекта</translation></message>
+    <message><source>Open files and folders in the project. Use the page actions to create or upload items, and item actions to rename or delete them.</source><translation>Открывайте файлы и папки проекта. Действия страницы позволяют создавать и загружать элементы, а действия элемента — переименовывать и удалять его.</translation></message>
+    <message><source>Files on device</source><translation>Файлы на устройстве</translation></message>
+    <message><source>Open files and folders in the project. Use the page actions to create or import items, and item actions to rename or delete them.</source><translation>Открывайте файлы и папки проекта. Действия страницы позволяют создавать и импортировать элементы, а действия элемента — переименовывать и удалять его.</translation></message>
+    <message><source>Editor</source><translation>Редактор</translation></message>
+    <message><source>Edit your source and compile it to preview the PDF. Open project files or use the editor actions for search, collaboration, tools and settings. The layout adapts to screen orientation.</source><translation>Редактируйте исходный текст и компилируйте его для просмотра PDF. Открывайте файлы проекта и используйте действия редактора для поиска, совместной работы, инструментов и настроек. Расположение элементов зависит от ориентации экрана.</translation></message>
+    <message><source>Settings</source><translation>Настройки</translation></message>
+    <message><source>Adjust the editor layout and actions, configure tools and accounts, and manage installed components. Scroll to see all settings.</source><translation>Настройте расположение и действия редактора, инструменты и учётные записи, а также управляйте установленными компонентами. Прокрутите страницу, чтобы увидеть все настройки.</translation></message>
+    <message><source>Project chat</source><translation>Чат проекта</translation></message>
+    <message><source>Read and send project messages here. Pull down to refresh; messages do not update live.</source><translation>Здесь можно читать и отправлять сообщения проекта. Потяните вниз для обновления: сообщения не обновляются автоматически.</translation></message>
+    <message><source>Project comments</source><translation>Комментарии проекта</translation></message>
+    <message><source>Select a comment thread to read and reply. Pull down to refresh; creating new threads is not supported here.</source><translation>Выберите обсуждение, чтобы прочитать его и ответить. Потяните вниз для обновления. Создание новых обсуждений здесь не поддерживается.</translation></message>
+    <message><source>Project history</source><translation>История проекта</translation></message>
+    <message><source>Browse recent server changes and select an available location to open it in the editor. Pull down to refresh.</source><translation>Просматривайте недавние изменения на сервере и выбирайте доступные позиции, чтобы открыть их в редакторе. Потяните вниз для обновления.</translation></message>
+    <message><source>Project access</source><translation>Доступ к проекту</translation></message>
+    <message><source>View and manage collaborators who have access to this project. Pull down to refresh.</source><translation>Просматривайте и управляйте участниками, имеющими доступ к проекту. Потяните вниз для обновления.</translation></message>
+    <message><source>OpenRouter sign-in</source><translation>Вход в OpenRouter</translation></message>
+    <message><source>Complete sign-in on the OpenRouter page to connect your account. Return to settings if you want to cancel.</source><translation>Войдите на странице OpenRouter, чтобы подключить учётную запись. Вернитесь в настройки, если хотите отменить вход.</translation></message>
+    <message><source>Import a TeX file</source><translation>Импорт файла TeX</translation></message>
+    <message><source>Choose an existing project or create a new cloud or device project for this file. The original file is not changed.</source><translation>Выберите существующий проект или создайте для файла новый облачный проект либо проект на устройстве. Исходный файл не изменится.</translation></message>
+    <message><source>Import a Python file</source><translation>Импорт файла Python</translation></message>
+    <message><source>Insert the code at the cursor or add the file and insert a listing reference. Open a TeX document in a project first.</source><translation>Вставьте код в позицию курсора или добавьте файл и вставьте ссылку на листинг. Сначала откройте документ TeX в проекте.</translation></message>
+    <message><source>Could not save your choice. Try again or close without saving; this guide will appear again when you reopen the page.</source><translation>Не удалось сохранить выбор. Попробуйте ещё раз или закройте без сохранения: подсказка появится снова при следующем открытии страницы.</translation></message>
+    <message><source>Got it</source><translation>Понятно</translation></message>
+    <message><source>Skip</source><translation>Пропустить</translation></message>
+    <message><source>Close without saving</source><translation>Закрыть без сохранения</translation></message>
 </context>
 </TS>

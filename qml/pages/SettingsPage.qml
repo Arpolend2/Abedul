@@ -1,4 +1,5 @@
 import QtQuick 2.0
+import QtGraphicalEffects 1.0
 import Sailfish.Silica 1.0
 import Aurora.Controls 1.0
 import Abedul 1.0
@@ -6,10 +7,20 @@ import Abedul 1.0
 Page {
     id: page
     allowedOrientations: Orientation.All
+    PageOnboarding {
+        hostPage: page; pageKey: "settings"
+        targets: ({
+            layout: { item: layoutOptions, flickable: settingsScroll },
+            actions: { item: actionPreviewContainer, flickable: settingsScroll },
+            plugins: { item: pluginOptions, flickable: settingsScroll }
+        })
+    }
     property string aiSettingError: ""
     property string sciHubSettingError: ""
     property string aboutLinkError: ""
     property string wolframLinkError: ""
+    property string pluginOpenStatus: ""
+    readonly property var installer: typeof pluginInstaller === "undefined" ? null : pluginInstaller
     readonly property bool portraitLayout: width <= height
     readonly property var editorActions: [
         { name: "downloadProjectArchive", label: qsTr("Download saved project ZIP"), icon: "image://theme/icon-splus-downloads" },
@@ -57,6 +68,7 @@ Page {
     WolframAlphaClient { id: wolframAlphaClient; objectName: "settingsWolframAlphaClient" }
 
     SilicaFlickable {
+        id: settingsScroll
         objectName: "settingsFlickable"
         anchors.fill: parent
         contentHeight: content.height
@@ -551,6 +563,119 @@ Page {
                 text: page.aiSettingError.length ? page.aiSettingError
                       : aiClient.error.length ? aiClient.error : qsTr("Waiting for OpenRouter…")
             }
+            SectionHeader { text: qsTr("Plugins") }
+            Grid {
+                id: pluginOptions
+                objectName: "pluginOptions"
+                width: parent.width
+                columns: width >= Theme.dp(900) ? 3 : 1
+                Repeater {
+                    model: [
+                        { id: "tinytex", title: "TinyTeX", icon: "../icons/plugin-tinytex.png",
+                          description: qsTr("Compile LaTeX projects on your device.") },
+                        { id: "typst", title: "Typst", icon: "../icons/plugin-typst.png",
+                          description: qsTr("Compile Typst projects on your device.") },
+                        { id: "python", title: "Python", icon: "../icons/plugin-python.png",
+                          description: qsTr("Run Python files and code blocks.") }
+                    ]
+                    Column {
+                        objectName: "pluginOption-" + modelData.id
+                        width: pluginOptions.width / pluginOptions.columns
+                        spacing: Theme.paddingSmall
+                        Image {
+                            id: pluginIcon
+                            objectName: "pluginIcon-" + modelData.id
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            width: Theme.iconSizeLarge
+                            height: width
+                            source: modelData.icon
+                            fillMode: Image.PreserveAspectFit
+                            layer.enabled: true
+                            layer.effect: OpacityMask {
+                                maskSource: Rectangle {
+                                    objectName: "pluginMask-" + modelData.id
+                                    width: pluginIcon.width
+                                    height: pluginIcon.height
+                                    radius: width * 0.22
+                                    antialiasing: true
+                                }
+                            }
+                        }
+                        Label {
+                            width: parent.width
+                            horizontalAlignment: Text.AlignHCenter
+                            text: modelData.title
+                        }
+                        Label {
+                            x: Theme.horizontalPageMargin
+                            width: Math.max(0, parent.width - 2 * x)
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.Wrap
+                            font.pixelSize: Theme.fontSizeSmall
+                            color: Theme.secondaryColor
+                            text: modelData.description
+                        }
+                        Button {
+                            objectName: "downloadPlugin-" + modelData.id
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            width: Math.min(Theme.buttonWidthMedium, parent.width)
+                            text: qsTr("Download")
+                            enabled: page.installer && !page.installer.busy
+                            onClicked: {
+                                page.pluginOpenStatus = ""
+                                page.installer.download(modelData.id)
+                            }
+                        }
+                    }
+                }
+            }
+            Label {
+                objectName: "pluginDownloadStatus"
+                x: Theme.horizontalPageMargin
+                width: parent.width - 2 * x
+                visible: page.installer && (page.installer.status.length || page.installer.error.length || page.pluginOpenStatus.length)
+                wrapMode: Text.Wrap
+                color: page.installer && page.installer.error.length ? Theme.errorColor : Theme.secondaryColor
+                text: !page.installer ? "" : page.installer.error.length ? page.installer.error
+                      : page.pluginOpenStatus.length ? page.pluginOpenStatus
+                      : page.installer.status + (page.installer.busy && page.installer.total > 0
+                        ? " " + page.installer.received + " / " + page.installer.total + " B" : "")
+            }
+            ProgressBar {
+                objectName: "pluginDownloadProgress"
+                width: parent.width
+                visible: page.installer && page.installer.busy && page.installer.total > 0
+                minimumValue: 0
+                maximumValue: page.installer ? Math.max(1, page.installer.total) : 1
+                value: page.installer ? page.installer.received : 0
+            }
+            Button {
+                anchors.horizontalCenter: parent.horizontalCenter
+                visible: page.installer && page.installer.busy
+                text: qsTr("Cancel")
+                onClicked: page.installer.cancel()
+            }
+            Button {
+                objectName: "openPluginPackage"
+                anchors.horizontalCenter: parent.horizontalCenter
+                visible: page.installer && !page.installer.busy && page.installer.fileUrl.toString().length > 0
+                text: qsTr("Open package")
+                onClicked: {
+                    URIOpener.openUri(page.installer.fileUrl,
+                        function() { page.pluginOpenStatus = qsTr("Package opened. Confirm installation in the system installer.") },
+                        function(error) { page.pluginOpenStatus = qsTr("Could not open package: %1. Open it from Downloads in Files.").arg(error) })
+                }
+            }
+            Label {
+                x: Theme.horizontalPageMargin
+                width: parent.width - 2 * x
+                visible: page.installer && !page.installer.busy && page.installer.fileUrl.toString().length > 0
+                wrapMode: Text.Wrap
+                color: Theme.secondaryColor
+                font.pixelSize: Theme.fontSizeSmall
+                text: qsTr("If no installer opens, find the downloaded RPM in Downloads using Files and choose Install: %1")
+                      .arg(page.installer ? page.installer.filePath : "")
+            }
             SectionHeader { text: qsTr("About") }
             Item {
                 id: aboutHeader
@@ -616,7 +741,7 @@ Page {
                 textFormat: Text.PlainText
                 font.pixelSize: Theme.fontSizeExtraSmall
                 color: Theme.secondaryColor
-                text: qsTr("In this version, Abedul goes beyond being an Overleaf client: local projects and plugins for LaTeX, Typst and Python have been added.\n\n- LaTeX on your device. Create and edit local projects and compile PDFs with the TinyTeX plugin. Two-way navigation between source and PDF is available through SyncTeX.\n- Typst support. A new plugin lets you create and compile Typst projects directly on your device. Syntax highlighting, completion and navigation to compilation errors have been added.\n- Python execution. With the Python plugin, run files and code blocks inside LaTeX and Typst documents with Ctrl+P. Output is displayed in the preview area. Syntax highlighting and completion are available for .py files.\n- Exchange projects with Overleaf. Save a cloud project on your device and upload changes from its linked local copy back to the server.\n- BibTeX from DOI. Get bibliography entries through a dedicated dialog, or type a DOI directly in a .bib file and accept the ready suggestion with Tab.\n- Customizable editor. Choose a separate-page or two-pane layout, place the PDF on the left or right, and move unwanted toolbar actions to the More menu.\n- Easier file management. Create files and folders, open .tex and .py files from other applications, import them into projects, and use consistently styled local and cloud file lists.\n- Fixes. Improved fresh sign-in and cookie clearing, saved-server removal and local project restoration.\n\nThe TinyTeX, Typst and Python plugins are installed separately.\n\nImportant when upgrading from 2.0.0: the package identifier has changed. Version 2.1.0 installs separately from the previous version; accounts, settings and local data are not migrated automatically.")
+                text: qsTr("- Onboarding for new users;\n- Download plugins from GitHub through settings;\n- Draggable divider between the editor and PDF;\n- Fixed text selection with a mouse and finger; it now works like on a PC;\n- Download progress for TinyTeX and Typst dependencies during the first compilation;")
             }
             SectionHeader {
                 objectName: "aboutReferencesHeading"

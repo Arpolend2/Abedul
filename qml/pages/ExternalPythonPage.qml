@@ -6,6 +6,13 @@ Page {
     id: page
     objectName: "externalPythonDestinationPage"
     allowedOrientations: Orientation.All
+    PageOnboarding {
+        hostPage: page; pageKey: "external-python"
+        targets: ({
+            insert: { item: insertBlockButton, flickable: externalScroll },
+            file: { item: addFileButton, flickable: externalScroll }
+        })
+    }
 
     property var document
     property var editorPage
@@ -142,6 +149,7 @@ Page {
     Component.onDestruction: releaseExternalRequest()
 
     SilicaFlickable {
+        id: externalScroll
         objectName: "externalPythonScroll"
         anchors.fill: parent
         contentHeight: content.height
@@ -179,6 +187,7 @@ Page {
             }
 
             Button {
+                id: insertBlockButton
                 objectName: "externalPythonInsertBlock"
                 width: parent.width
                 enabled: page.editorAvailable && !page.externalError.length
@@ -187,6 +196,7 @@ Page {
             }
 
             Button {
+                id: addFileButton
                 objectName: "externalPythonAddFile"
                 width: parent.width
                 enabled: page.editorAvailable && !!page.document && !!page.document.url

@@ -146,6 +146,21 @@ QString TypstService::Probe() const
     return QString::fromUtf8(QJsonDocument(status).toJson(QJsonDocument::Compact));
 }
 
+QString TypstService::GetPackageProgress(const QDBusMessage &message, QString &package, QString &detail,
+                                        quint64 &downloaded, quint64 &total) const
+{
+    package.clear();
+    detail.clear();
+    downloaded = total = 0;
+    if (m_packageProgress.isEmpty() || message.service() != m_progressOwner)
+        return QString();
+    package = m_packageProgress.at(1).toString();
+    detail = m_packageProgress.at(2).toString();
+    downloaded = m_packageProgress.at(3).toULongLong();
+    total = m_packageProgress.at(4).toULongLong();
+    return m_packageProgress.at(0).toString();
+}
+
 bool TypstService::Compile(const QString &root, const QMap<QString, QByteArray> &files,
                            const QDBusMessage &message, QByteArray &pdf, QString &log, QString &error)
 {
@@ -182,6 +197,7 @@ bool TypstService::Compile(const QString &root, const QMap<QString, QByteArray> 
             setBusy(false);
             return;
         }
+        m_progressOwner = message.service();
         auto *job = new CompileJob(this, m_network);
         connect(job, &CompileJob::packageStatus, this,
                 [this, message](const QString &state, const QString &package, const QString &detail,
@@ -189,7 +205,8 @@ bool TypstService::Compile(const QString &root, const QMap<QString, QByteArray> 
             QDBusMessage signal = QDBusMessage::createTargetedSignal(
                 message.service(), QStringLiteral("/ru/abedul/typst"),
                 QStringLiteral("ru.abedul.typst"), QStringLiteral("PackageStatus"));
-            signal << state << package << detail << downloaded << total;
+            m_packageProgress = {state, package, detail, downloaded, total};
+            signal.setArguments(m_packageProgress);
             if (!m_bus.send(signal))
                 qWarning("Could not send Typst package status");
         });
@@ -197,6 +214,8 @@ bool TypstService::Compile(const QString &root, const QMap<QString, QByteArray> 
                 [this, message, job](bool ok, const QByteArray &pdf, const QString &log, const QString &error) {
             if (!m_bus.send(message.createReply(QVariantList{ok, pdf, log, error})))
                 qWarning("Could not send Typst compilation reply");
+            m_packageProgress.clear();
+            m_progressOwner.clear();
             setBusy(false);
             job->deleteLater();
         });

@@ -4,6 +4,16 @@ import Aurora.Controls 1.0
 
 Page {
     id: page
+    PageOnboarding {
+        hostPage: page; pageKey: "projects"
+        targets: ({
+            create: { item: createProjectButton },
+            archive: { item: archiveButton },
+            trash: { item: trashButton },
+            settings: { item: settingsButton },
+            list: { item: projectList.currentItem, flickable: projectList }
+        })
+    }
     objectName: "projectsPage"
     allowedOrientations: Orientation.All
     canNavigateForward: (!overleafClient.busy || overleafClient.projectsCached) && !pendingDetachedProject.length
@@ -190,9 +200,9 @@ Page {
         maximumHeaderWidth: Theme.dp(180)
 
         AppBarButton {
+            id: createProjectButton
             objectName: "createProject"
             text: qsTr("New project")
-            context: qsTr("New project")
             icon.source: "image://theme/icon-m-add"
             layoutDirection: Qt.LeftToRight
             visible: !page.showArchived && !page.showTrash
@@ -201,18 +211,18 @@ Page {
             onClicked: page.openCreateProjectDialog()
         }
         AppBarButton {
+            id: archiveButton
             objectName: "showArchived"
             text: page.showArchived ? qsTr("Projects") : qsTr("Archive")
-            context: page.showArchived ? qsTr("Projects") : qsTr("Archive")
             icon.source: "image://theme/icon-m-file-archive-folder"
             layoutDirection: Qt.LeftToRight
             visible: !page.showTrash
             onClicked: page.showArchived = !page.showArchived
         }
         AppBarButton {
+            id: trashButton
             objectName: "showTrash"
             text: page.showTrash ? qsTr("Projects") : qsTr("Trash")
-            context: page.showTrash ? qsTr("Projects") : qsTr("Trash")
             icon.source: page.showTrash ? "image://theme/icon-m-file-folder"
                                          : "image://theme/icon-m-delete"
             layoutDirection: Qt.LeftToRight
@@ -224,16 +234,15 @@ Page {
         AppBarButton {
             objectName: "changeServer"
             text: qsTr("Server")
-            context: qsTr("Server")
             icon.source: "image://theme/icon-m-lan"
             layoutDirection: Qt.LeftToRight
             enabled: !overleafClient.busy
             onClicked: pageStack.pop()
         }
         AppBarButton {
+            id: settingsButton
             objectName: "projectSettings"
             text: qsTr("Settings")
-            context: qsTr("Settings")
             icon.source: "image://theme/icon-splus-setting"
             layoutDirection: Qt.LeftToRight
             onClicked: pageStack.push(Qt.resolvedUrl("SettingsPage.qml"))

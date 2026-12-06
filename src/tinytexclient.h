@@ -55,7 +55,6 @@ private:
     bool m_busy = false;
     bool m_compiling = false;
     bool m_discardedCompilation = false;
-    bool m_packageStatusConnected = false;
     QString m_projectName;
     QString m_error;
     QString m_log;

@@ -6,6 +6,10 @@ Page {
     id: page
     allowedOrientations: Orientation.All
     property var client
+    PageOnboarding {
+        hostPage: page; pageKey: "openrouter-login"
+        targets: ({ browser: { item: browser } })
+    }
 
     Component.onDestruction: if (client && client.busy) client.cancel()
 

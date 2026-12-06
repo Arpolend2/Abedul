@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.18)
-project(ru.abedul.abedul VERSION 2.1.0 LANGUAGES C CXX)
+project(ru.abedul.abedul VERSION 2.1.1 LANGUAGES C CXX)
+
+set(ABEDUL_PACKAGE_RELEASE "" CACHE STRING "RPM release, supplied by the package build")
+if(ABEDUL_PACKAGE_RELEASE AND NOT ABEDUL_PACKAGE_RELEASE MATCHES "^[0-9]+$")
+    message(FATAL_ERROR "ABEDUL_PACKAGE_RELEASE must be a numeric RPM release")
+endif()
 
 find_package(Qt5 REQUIRED COMPONENTS Core DBus Gui Network Qml Quick)
 find_package(ZLIB REQUIRED)
@@ -162,6 +167,7 @@ add_executable(${PROJECT_NAME}
     src/latexhighlighter.h
     src/overleafclient.cpp
     src/overleafclient.h
+    src/onboardingstore.h
     src/localprojects.cpp
     src/localprojects.h
     src/openrequestqueue.cpp
@@ -174,10 +180,13 @@ add_executable(${PROJECT_NAME}
     vendor/synctex/synctex_parser_utils.c
     src/tinytexclient.cpp
     src/tinytexclient.h
+    src/packageprogresspoller.h
     src/typstclient.cpp
     src/typstclient.h
     src/pythonclient.cpp
     src/pythonclient.h
+    src/plugininstaller.cpp
+    src/plugininstaller.h
     src/projectcollaboration.cpp
     src/projectcollaboration.h
     src/overleafhtml.cpp
@@ -198,7 +207,8 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     "${CMAKE_BINARY_DIR}/pdfium/include")
 target_link_directories(${PROJECT_NAME} PRIVATE
     "${CMAKE_BINARY_DIR}/pdfium/lib" "${CMAKE_BINARY_DIR}/libjpeg-build")
-target_compile_definitions(${PROJECT_NAME} PRIVATE TASK_PRIORITY_RATIO=10 ABEDUL_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(${PROJECT_NAME} PRIVATE TASK_PRIORITY_RATIO=10 ABEDUL_VERSION="${PROJECT_VERSION}"
+    ABEDUL_PACKAGE_RELEASE="${ABEDUL_PACKAGE_RELEASE}")
 set_target_properties(${PROJECT_NAME} PROPERTIES
     BUILD_RPATH "${CMAKE_BINARY_DIR}/vendor/PdfViewer/amberpdf;${CMAKE_BINARY_DIR}/pdfium/lib;${CMAKE_BINARY_DIR}/libjpeg-build"
     INSTALL_RPATH "${CMAKE_INSTALL_PREFIX}/share/${PROJECT_NAME}/lib")
@@ -237,6 +247,9 @@ add_custom_target(distfiles SOURCES
     qml/icons/ai.png
     qml/icons/comments.png
     qml/icons/abedul-about.png
+    qml/icons/plugin-tinytex.png
+    qml/icons/plugin-typst.png
+    qml/icons/plugin-python.png
     qml/icons/rheniumbeta.png
     qml/icons/rheniumbeta-dark.png
     qml/icons/rheniumbeta-light.png
@@ -244,6 +257,7 @@ add_custom_target(distfiles SOURCES
     qml/icons/scihub-light.png
     qml/icons/scihub-hat.png
     qml/pages/LoginPage.qml
+    qml/pages/PageOnboarding.qml
     qml/pages/ProjectsPage.qml
     qml/pages/LocalProjectsPage.qml
     qml/pages/LocalUpload.qml
@@ -269,6 +283,27 @@ option(BUILD_TESTS "Build focused tests" OFF)
 if(BUILD_TESTS)
     find_package(Qt5 REQUIRED COMPONENTS Test)
     enable_testing()
+    add_executable(plugininstaller_tests tests/plugininstaller_tests.cpp
+        src/plugininstaller.cpp src/plugininstaller.h)
+    target_include_directories(plugininstaller_tests PRIVATE src tests)
+    target_link_libraries(plugininstaller_tests PRIVATE Qt5::Core Qt5::Network Qt5::Test)
+    add_test(NAME plugininstaller_tests COMMAND $<TARGET_FILE:plugininstaller_tests>)
+    add_executable(plugininstallerui_tests tests/plugininstallerui_tests.cpp)
+    target_link_libraries(plugininstallerui_tests PRIVATE Qt5::Core Qt5::Gui Qt5::Qml Qt5::Quick Qt5::Test)
+    add_test(NAME plugininstallerui_tests COMMAND $<TARGET_FILE:plugininstallerui_tests>)
+    set_tests_properties(plugininstallerui_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=minimal;QT_QUICK_BACKEND=software;PLUGIN_SETTINGS_QML=${CMAKE_CURRENT_SOURCE_DIR}/qml/pages/SettingsPage.qml")
+    add_executable(onboardingstore_tests tests/onboardingstore_tests.cpp src/onboardingstore.h)
+    target_include_directories(onboardingstore_tests PRIVATE src)
+    target_link_libraries(onboardingstore_tests PRIVATE Qt5::Core Qt5::Test)
+    add_test(NAME onboardingstore_tests COMMAND $<TARGET_FILE:onboardingstore_tests>)
+    add_executable(onboardingui_tests tests/onboardingui_tests.cpp)
+    target_compile_definitions(onboardingui_tests PRIVATE
+        ONBOARDING_QML_PATH="${CMAKE_CURRENT_SOURCE_DIR}/qml/pages/PageOnboarding.qml")
+    target_link_libraries(onboardingui_tests PRIVATE Qt5::Core Qt5::Gui Qt5::Qml Qt5::Quick Qt5::Test)
+    add_test(NAME onboardingui_tests COMMAND $<TARGET_FILE:onboardingui_tests>)
+    set_tests_properties(onboardingui_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=minimal;QT_QUICK_BACKEND=software")
     add_executable(tinytexclient_tests tests/tinytexclient_tests.cpp
         src/tinytexclient.cpp src/tinytexclient.h src/localprojects.cpp src/localprojects.h
         src/localprojectclient.cpp src/localprojectclient.h src/typstclient.cpp src/typstclient.h src/localsynctex.cpp src/localsynctex.h
@@ -345,6 +380,9 @@ if(BUILD_TESTS)
     endif()
     find_program(NODE_EXECUTABLE NAMES node)
     if(NODE_EXECUTABLE)
+        add_test(NAME onboarding_logic_tests COMMAND "${NODE_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/onboarding_logic_tests.js"
+            "${CMAKE_CURRENT_SOURCE_DIR}/qml/pages/PageOnboarding.qml")
         add_test(NAME pythonblocks_tests COMMAND "${NODE_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/pythonblocks_tests.js"
             "${CMAKE_CURRENT_SOURCE_DIR}/qml/PythonBlocks.js")

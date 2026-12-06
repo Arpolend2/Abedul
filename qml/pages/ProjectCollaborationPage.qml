@@ -7,6 +7,13 @@ Page {
     allowedOrientations: Orientation.All
     property string projectId
     property string mode: "chat"
+    PageOnboarding {
+        hostPage: page; pageKey: "collaboration-" + page.mode
+        targets: ({
+            list: { item: collaborationHeader, flickable: flick },
+            input: { item: input, flickable: flick }
+        })
+    }
     property var editorPage
     property string selectedThread: ""
     property bool pullRefreshPending: false
@@ -53,6 +60,7 @@ Page {
         PullToRefresh.refreshHandler: function() { page.refreshFromPull() }
         model: collaborationClient.entriesModel
         header: Column {
+            id: collaborationHeader
             width: flick.width
             spacing: Theme.paddingMedium
             PageHeader {

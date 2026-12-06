@@ -10,12 +10,19 @@ class FakeCacheController : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+    Q_PROPERTY(qint64 cacheSize READ cacheSize NOTIFY cacheSizeChanged)
+    Q_PROPERTY(bool sizeLoading READ sizeLoading NOTIFY cacheSizeChanged)
 public:
     bool busy() const { return false; }
+    qint64 cacheSize() const { return 2048; }
+    bool sizeLoading() const { return false; }
+    Q_INVOKABLE void refreshSize() { ++refreshes; }
     Q_INVOKABLE void clear() { ++calls; emit finished(true, QString()); }
     int calls = 0;
+    int refreshes = 0;
 signals:
     void busyChanged();
+    void cacheSizeChanged();
     void finished(bool ok, const QString &error);
 };
 
@@ -68,24 +75,31 @@ void InfoWindowTests::layout()
         QVERIFY(label->property("paintedWidth").toReal() <= label->width() + 1);
         QVERIFY(label->y() + label->height() <= scroll->property("contentHeight").toReal() + 1);
     }
-    QQuickItem *controls = page->findChild<QQuickItem *>(QStringLiteral("cacheControls"));
-    QObject *clearButton = page->findChild<QObject *>(QStringLiteral("clearCacheButton"));
-    QObject *confirmButton = page->findChild<QObject *>(QStringLiteral("confirmClearButton"));
-    QVERIFY(controls);
-    QVERIFY(clearButton);
-    QVERIFY(confirmButton);
-    QVERIFY(controls->x() >= 0);
-    QVERIFY(controls->x() + controls->width() <= scroll->width());
-    QVERIFY(controls->y() + controls->height() <= scroll->property("contentHeight").toReal() + 1);
-    QVERIFY(QMetaObject::invokeMethod(clearButton, "clicked",
-                                     Q_ARG(QQuickMouseEvent *, static_cast<QQuickMouseEvent *>(nullptr))));
-    QVERIFY(page->property("confirmingClear").toBool());
-    QCoreApplication::processEvents();
-    QVERIFY(controls->y() + controls->height() <= scroll->property("contentHeight").toReal() + 1);
-    QVERIFY(QMetaObject::invokeMethod(confirmButton, "clicked",
-                                     Q_ARG(QQuickMouseEvent *, static_cast<QQuickMouseEvent *>(nullptr))));
-    QCOMPARE(controller.calls, 1);
-    QVERIFY(!page->property("confirmingClear").toBool());
+    QObject *menu = page->findChild<QObject *>(QStringLiteral("clearCacheMenuItem"));
+    QQuickItem *sizeLabel = page->findChild<QQuickItem *>(QStringLiteral("cacheSize"));
+    QVERIFY(menu);
+    QVERIFY(sizeLabel);
+    QVERIFY(sizeLabel->property("text").toString().contains(QStringLiteral("2")));
+    QVERIFY(QMetaObject::invokeMethod(page, "openClearCacheDialog", Qt::DirectConnection));
+    QTRY_VERIFY(view.rootObject()->findChild<QQuickItem *>(QStringLiteral("clearCacheDialog")));
+    QQuickItem *dialog = view.rootObject()->findChild<QQuickItem *>(QStringLiteral("clearCacheDialog"));
+    QQuickItem *dialogScroll = dialog->findChild<QQuickItem *>(QStringLiteral("cacheDialogScroll"));
+    QQuickItem *prompt = dialog->findChild<QQuickItem *>(QStringLiteral("clearCachePrompt"));
+    QVERIFY(dialogScroll);
+    QVERIFY(prompt);
+    QVERIFY(prompt->width() > 0);
+    QVERIFY(prompt->x() + prompt->width() <= dialogScroll->width() + 1);
+    QVERIFY(dialogScroll->property("contentHeight").toReal() > prompt->height());
+    QCOMPARE(controller.calls, 0);
+    QVERIFY(QMetaObject::invokeMethod(dialog, "reject"));
+    QCOMPARE(controller.calls, 0);
+    QTest::qWait(250);
+    QVERIFY(QMetaObject::invokeMethod(page, "openClearCacheDialog", Qt::DirectConnection));
+    QTest::qWait(250);
+    dialog = view.rootObject()->findChild<QQuickItem *>(QStringLiteral("clearCacheDialog"));
+    QVERIFY(dialog);
+    QVERIFY(QMetaObject::invokeMethod(dialog, "accept"));
+    QTRY_COMPARE(controller.calls, 1);
     QVERIFY(!page->property("cacheMessage").toString().isEmpty());
 }
 

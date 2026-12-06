@@ -4,6 +4,14 @@ import Aurora.Controls 1.0
 
 Page {
     id: page
+    PageOnboarding {
+        hostPage: page; pageKey: "local-projects"
+        targets: ({
+            create: { item: createProject, flickable: appBarScroller },
+            settings: { item: projectSettings, flickable: appBarScroller },
+            list: { item: list.currentItem, flickable: list }
+        })
+    }
     objectName: "localProjectsPage"
     allowedOrientations: Orientation.All
     property string navigationError: ""
@@ -145,7 +153,6 @@ Page {
             id: createProject
             objectName: "createLocalProject"
             text: qsTr("New project")
-            context: qsTr("New project")
             icon.source: "image://theme/icon-m-add"
             layoutDirection: Qt.LeftToRight
             enabled: page.texInstalled || page.typstInstalled
@@ -175,7 +182,6 @@ Page {
             id: projectSettings
             objectName: "localProjectSettings"
             text: qsTr("Settings")
-            context: qsTr("Settings")
             icon.source: "image://theme/icon-splus-setting"
             layoutDirection: Qt.LeftToRight
             onClicked: pageStack.push(Qt.resolvedUrl("SettingsPage.qml"), {})
@@ -245,8 +251,7 @@ Page {
                 wrapMode: Text.Wrap
                 color: Theme.secondaryColor
                 text: typeof typst !== "undefined" && typst.compiling ? qsTr("Compiling local project…")
-                      : typeof typst !== "undefined" && typst.pdfPath.length
-                        ? qsTr("Compilation finished for “%1”.").arg(typst.projectName) : ""
+                      : ""
                 visible: text.length > 0
             }
             Label {
@@ -255,8 +260,7 @@ Page {
                 wrapMode: Text.Wrap
                 color: Theme.secondaryColor
                 text: typeof tinyTeX !== "undefined" && tinyTeX.compiling ? qsTr("Compiling local project…")
-                      : typeof tinyTeX !== "undefined" && tinyTeX.pdfPath.length
-                        ? qsTr("Compilation finished for “%1”.").arg(tinyTeX.projectName) : ""
+                      : ""
                 visible: text.length > 0
             }
         }

@@ -1,5 +1,6 @@
 #include "tinytexclient.h"
 #include "localprojects.h"
+#include "packageprogresspoller.h"
 
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -71,9 +72,10 @@ TinyTeXClient::TinyTeXClient(LocalProjects *projects, QObject *parent)
             emit statusChanged();
         });
     }
-    m_packageStatusConnected = QDBusConnection::sessionBus().connect(
+    if (!QDBusConnection::sessionBus().connect(
                 service, object, service, QStringLiteral("PackageStatus"), this,
-                SLOT(handlePackageStatus(QString,QString,QString,qulonglong,qulonglong)));
+                SLOT(handlePackageStatus(QString,QString,QString,qulonglong,qulonglong))))
+        qWarning("Could not subscribe to legacy TinyTeX package progress");
 }
 
 bool TinyTeXClient::ready() const { return m_ready; }
@@ -91,7 +93,7 @@ TinyTeXClient::Files TinyTeXClient::snapshotFiles() const { return m_snapshotFil
 void TinyTeXClient::handlePackageStatus(const QString &state, const QString &package,
                                        const QString &detail, qulonglong downloaded, qulonglong total)
 {
-    if (m_compiling)
+    if (m_compiling && !m_discardedCompilation)
         emit packageProgress(state, package, detail, downloaded, total);
 }
 
@@ -197,10 +199,6 @@ void TinyTeXClient::compile(const QString &root, const Files &files)
         finishWithError(tr("The TinyTeX plugin is not ready."));
         return;
     }
-    if (!m_packageStatusConnected) {
-        finishWithError(tr("Could not receive TinyTeX package download progress."));
-        return;
-    }
     if (!root.endsWith(QStringLiteral(".tex"), Qt::CaseInsensitive)
             || files.isEmpty() || !files.contains(root)) {
         finishWithError(tr("The project snapshot or main document is invalid."));
@@ -220,6 +218,10 @@ void TinyTeXClient::startCompile(const QString &root, const Files &files, bool w
     request << root << QVariant::fromValue(files);
     QDBusPendingCallWatcher *watcher = new QDBusPendingCallWatcher(
                 QDBusConnection::sessionBus().asyncCall(request, 930000), this);
+    new PackageProgressPoller(watcher, service, object, [this](const QVariantList &status) {
+        handlePackageStatus(status.at(0).toString(), status.at(1).toString(), status.at(2).toString(),
+                            status.at(3).toULongLong(), status.at(4).toULongLong());
+    });
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, root, files, withSync]() {
         const QDBusMessage reply = watcher->reply();
         watcher->deleteLater();

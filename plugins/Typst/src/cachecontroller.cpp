@@ -3,8 +3,10 @@
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDebug>
+#include <QDir>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QStandardPaths>
 #include <QUuid>
 
 namespace {
@@ -55,6 +57,19 @@ CacheController::~CacheController()
 bool CacheController::busy() const
 {
     return m_busy || m_serviceBusy;
+}
+
+void CacheController::refreshSize()
+{
+    m_sizeLoading = true;
+    emit cacheSizeChanged();
+    const QString path = QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
+                             .filePath(QStringLiteral("packages"));
+    m_sizeReader.start(path, QStringLiteral("packages.lock"), [this](qint64 size) {
+        m_cacheSize = size;
+        m_sizeLoading = false;
+        emit cacheSizeChanged();
+    });
 }
 
 void CacheController::clear()

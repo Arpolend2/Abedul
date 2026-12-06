@@ -11,6 +11,9 @@ The plugin does not include pip, ensurepip, an interactive terminal or package
 installation. The signed RPM must be checked separately against the 50,000,000-byte
 limit before release.
 
+The standalone information page uses the same scrollable layout as the other
+Abedul plugins and supports portrait and landscape orientations.
+
 The ARMv7 source build requires an x86-64 Linux SDK host with `qemu-arm` (or
 `qemu-arm-static`), Ninja, CMake, pkg-config and host build tools. It downloads
 and verifies the sources listed in `tools/armv7_sources.json`. If that build

@@ -21,8 +21,14 @@ No client source is included or modified here.
 - `ClearCache() -> (b ok, t bytesFreed, s error)` removes only cached package
   archives and regular temporary files from the private `packages/` directory.
   It rejects cleanup during another service operation or while package storage
-  is locked. The standalone page asks for confirmation and reports the removed
-  byte count; user projects and the installed compiler are not touched.
+  is locked. The standalone page shows the cache size and offers cleanup in
+  the pull-down menu, with confirmation and a report of the removed byte count.
+  Symlinks or unreadable cache directories make the displayed size unavailable;
+  user projects and the installed compiler are not touched.
+- `GetPackageProgress() -> ssstt` returns the latest state, package, detail and
+  byte counts only to the connection that started the active compilation.
+  Otherwise it returns empty strings and zero counts. Aurora clients use this
+  method because the sandbox filters the targeted signal.
 - `PackageStatus(s state, s package, s detail, t downloaded, t total)` is a
   targeted signal to the authenticated compilation caller, compatible with
   TinyTeX. States: `downloading`, `installing`, `cached`, `retrying`, `error`;

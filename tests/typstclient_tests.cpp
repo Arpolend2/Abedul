@@ -13,7 +13,7 @@
 #include <QGuiApplication>
 #include <QProcess>
 #include <QTemporaryDir>
-#include <QThread>
+#include <QTimer>
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTextLayout>
@@ -33,23 +33,34 @@ public:
     bool delayReply = false;
     QString diagnostics = QStringLiteral("diagnostic");
     QString response = QStringLiteral("{\"protocol\":1,\"ready\":true,\"reason\":\"\",\"engines\":[\"typst\"],\"offline\":true}");
+    QString progressOwner;
 public slots:
     QString Probe() const {
         return response;
+    }
+    QString GetPackageProgress(const QDBusMessage &request, QString &package, QString &detail,
+                               quint64 &downloaded, quint64 &total) const {
+        const bool active = !progressOwner.isEmpty() && request.service() == progressOwner;
+        package = active ? QStringLiteral("example:1.0.0") : QString();
+        detail.clear();
+        downloaded = active ? 25 : 0;
+        total = active ? 100 : 0;
+        return active ? QStringLiteral("downloading") : QString();
     }
     bool Compile(const QString &requestedRoot, const QMap<QString, QByteArray> &requestedFiles,
                  const QDBusMessage &request, QByteArray &pdf, QString &log, QString &error) {
         root = requestedRoot;
         files = requestedFiles;
         if (delayReply) {
-            QDBusMessage signal = QDBusMessage::createTargetedSignal(
-                        request.service(), QStringLiteral("/ru/abedul/typst"),
-                        QStringLiteral("ru.abedul.typst"), QStringLiteral("PackageStatus"));
-            signal << QStringLiteral("downloading") << QStringLiteral("example:1.0.0")
-                   << QString() << qulonglong(25) << qulonglong(100);
-            if (!QDBusConnection::sessionBus().send(signal))
-                qFatal("Could not send package status");
-            QThread::msleep(250);
+            request.setDelayedReply(true);
+            progressOwner = request.service();
+            QTimer::singleShot(1200, this, [this, request] {
+                progressOwner.clear();
+                if (!QDBusConnection::sessionBus().send(
+                        request.createReply(QVariantList{true, QByteArray("%PDF-test"), diagnostics, QString()})))
+                    qFatal("Could not send compilation reply");
+            });
+            return false;
         }
         log = diagnostics;
         if (!success) {

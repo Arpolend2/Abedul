@@ -11,23 +11,27 @@ ApplicationWindow {
             allowedOrientations: Orientation.All
             property string cacheMessage: ""
 
-            function isRussian() {
-                return Qt.locale().name.substring(0, 2) === "ru"
-            }
-
-            function openClearCacheDialog() {
-                pageStack.push(clearCacheDialog)
-            }
-
+            function isRussian() { return Qt.locale().name.substring(0, 2) === "ru" }
             function formatBytes(bytes) {
                 var value = Number(bytes)
-                var units = isRussian() ? ["Б", "КиБ", "МиБ"] : ["B", "KiB", "MiB"]
+                var units = isRussian() ? ["Б", "КиБ", "МиБ", "ГиБ"] : ["B", "KiB", "MiB", "GiB"]
                 var unit = 0
                 while (value >= 1024 && unit < units.length - 1) {
                     value /= 1024
                     unit++
                 }
                 return value.toLocaleString(Qt.locale(), "f", unit === 0 ? 0 : 1) + " " + units[unit]
+            }
+            function openClearCacheDialog() {
+                if (!cacheController.busy)
+                    pageStack.push(clearCacheDialog)
+            }
+            onStatusChanged: if (status === PageStatus.Active) cacheController.refreshSize()
+            Timer {
+                interval: 5000
+                repeat: true
+                running: page.status === PageStatus.Active && !cacheController.busy && !cacheController.sizeLoading
+                onTriggered: cacheController.refreshSize()
             }
 
             Component {
@@ -43,151 +47,127 @@ ApplicationWindow {
                     SilicaFlickable {
                         objectName: "cacheDialogScroll"
                         anchors.fill: parent
-                        contentHeight: Math.max(cacheDialogContent.implicitHeight,
-                                                clearCacheDialogHeader.y + clearCacheDialogHeader.height,
-                                                clearCachePrompt.y + clearCachePrompt.height)
+                        contentHeight: dialogColumn.height + Theme.paddingLarge
                         VerticalScrollDecorator {}
                         Column {
-                            id: cacheDialogContent
-                            objectName: "cacheDialogContent"
+                            id: dialogColumn
                             width: parent.width
+                            spacing: Theme.paddingLarge
                             DialogHeader {
-                                id: clearCacheDialogHeader
                                 title: page.isRussian() ? "Очистить кэш пакетов?" : "Clear package cache?"
                                 acceptText: page.isRussian() ? "Удалить" : "Clear"
                             }
                             Label {
-                                id: clearCachePrompt
                                 objectName: "clearCachePrompt"
                                 x: Theme.horizontalPageMargin
                                 width: parent.width - 2 * x
                                 wrapMode: Text.Wrap
                                 text: page.isRussian()
-                                        ? "Удалить сохранённые пакеты Typst? Проекты и установленный компилятор не будут затронуты."
-                                        : "Remove cached Typst packages? Projects and the installed compiler will not be affected."
+                                      ? "Удалить сохранённые пакеты Typst? Проекты и установленный компилятор не будут затронуты."
+                                      : "Remove cached Typst packages? Projects and the installed compiler will not be affected."
                             }
                         }
                     }
                 }
             }
-
             Connections {
                 target: cacheController
                 onFinished: {
                     var amount = page.formatBytes(bytesFreed)
-                    if (ok) {
-                        page.cacheMessage = page.isRussian()
-                                ? "Кэш очищен. Освобождено " + amount + "."
-                                : "Cache cleared. " + amount + " freed."
-                    } else if (error === "busy") {
-                        page.cacheMessage = page.isRussian()
-                                ? "Служба занята. Дождитесь окончания операции и попробуйте снова."
-                                : "The service is busy. Wait for it to finish and try again."
-                    } else if (error === "unauthorized") {
-                        page.cacheMessage = page.isRussian()
-                                ? "Не удалось подтвердить доступ к службе плагина."
-                                : "Could not authenticate access to the plugin service."
-                    } else if (error === "storage") {
-                        page.cacheMessage = page.isRussian()
-                                ? "Не удалось полностью очистить кэш. Освобождено " + amount + "."
-                                : "Could not fully clear the cache. " + amount + " freed."
-                    } else {
-                        page.cacheMessage = page.isRussian()
-                                ? "Не удалось связаться со службой плагина."
-                                : "Could not contact the plugin service."
-                    }
+                    if (ok)
+                        page.cacheMessage = page.isRussian() ? "Кэш очищен. Освобождено " + amount + "." : "Cache cleared. " + amount + " freed."
+                    else if (error === "busy")
+                        page.cacheMessage = page.isRussian() ? "Служба занята. Дождитесь окончания операции и попробуйте снова." : "The service is busy. Wait for it to finish and try again."
+                    else if (error === "unauthorized")
+                        page.cacheMessage = page.isRussian() ? "Не удалось подтвердить доступ к службе плагина." : "Could not authenticate access to the plugin service."
+                    else if (error === "storage")
+                        page.cacheMessage = page.isRussian() ? "Не удалось полностью очистить кэш. Освобождено " + amount + "." : "Could not fully clear the cache. " + amount + " freed."
+                    else
+                        page.cacheMessage = page.isRussian() ? "Не удалось связаться со службой плагина." : "Could not contact the plugin service."
+                    cacheController.refreshSize()
                 }
             }
-
             SilicaFlickable {
                 objectName: "infoScroll"
                 anchors.fill: parent
-                contentHeight: infoColumn.height
+                contentHeight: content.height + Theme.paddingLarge
+                PullDownMenu {
+                    MenuItem {
+                        objectName: "clearCacheMenuItem"
+                        text: page.isRussian() ? "Очистить кэш" : "Clear cache"
+                        enabled: !cacheController.busy
+                        onClicked: page.openClearCacheDialog()
+                    }
+                }
                 VerticalScrollDecorator {}
-                Item {
-                    id: infoColumn
+                Column {
+                    id: content
                     objectName: "infoContent"
                     width: parent.width
-                    height: offlineLabel.y + offlineLabel.height + Theme.paddingLarge
-                    PageHeader { id: header; title: "Плагин Typst" }
+                    spacing: Theme.paddingLarge
+                    PageHeader { title: page.isRussian() ? "Плагин Typst" : "Typst Plugin" }
                     Label {
-                        id: descriptionLabel
                         objectName: "description"
-                        anchors.top: header.bottom
-                        anchors.topMargin: Theme.paddingLarge
                         x: Theme.horizontalPageMargin
                         width: parent.width - 2 * x
                         wrapMode: Text.Wrap
-                        text: "Офлайн-компиляция Typst в PDF для Abedul."
+                        text: page.isRussian() ? "Офлайн-компиляция Typst в PDF для Abedul." : "Offline Typst to PDF compilation for Abedul."
                     }
+                    SectionHeader { text: page.isRussian() ? "О плагине" : "About the plugin" }
                     Label {
-                        id: statusLabel
                         objectName: "status"
-                        anchors.top: descriptionLabel.bottom
-                        anchors.topMargin: Theme.paddingLarge
                         x: Theme.horizontalPageMargin
                         width: parent.width - 2 * x
                         wrapMode: Text.Wrap
-                        text: runtimeReady ? "Typst " + runtimeVersion + " готов к работе."
-                                           : "Компилятор недоступен: " + runtimeReason
+                        text: runtimeReady ? (page.isRussian() ? "Typst " + runtimeVersion + " готов к работе." : "Typst " + runtimeVersion + " is ready.")
+                                           : (page.isRussian() ? "Компилятор недоступен: " : "Compiler unavailable: ") + runtimeReason
                         color: runtimeReady ? Theme.highlightColor : Theme.errorColor
                     }
                     Label {
-                        id: instructionsLabel
                         objectName: "instructions"
-                        anchors.top: statusLabel.bottom
-                        anchors.topMargin: Theme.paddingLarge
                         x: Theme.horizontalPageMargin
                         width: parent.width - 2 * x
                         wrapMode: Text.Wrap
-                        text: "Откройте Abedul → Проекты на устройстве → Typst. " +
-                              "Создайте проект с файлом main.typ и нажмите «Компилировать»."
+                        text: page.isRussian() ? "Откройте Abedul → Проекты на устройстве → Typst. Создайте проект с файлом main.typ и нажмите «Компилировать»."
+                                               : "Open Abedul → Projects on device → Typst. Create a project with main.typ and select Compile."
                     }
-                    Column {
-                        id: cacheControls
-                        objectName: "cacheControls"
-                        anchors.top: instructionsLabel.bottom
-                        anchors.topMargin: Theme.paddingLarge
+                    SectionHeader { text: page.isRussian() ? "Кэш" : "Cache" }
+                    Label {
+                        objectName: "cacheSize"
                         x: Theme.horizontalPageMargin
                         width: parent.width - 2 * x
-                        spacing: Theme.paddingMedium
-
-                        Label {
-                            objectName: "cacheDescription"
-                            width: parent.width
-                            wrapMode: Text.Wrap
-                            text: page.isRussian()
-                                    ? "Загруженные пакеты @preview хранятся здесь. Их можно удалить; при следующей компиляции они будут скачаны заново."
-                                    : "Downloaded @preview packages are stored here. Clear them to free space; they will be downloaded again when needed."
-                            color: Theme.secondaryColor
-                        }
-                        Button {
-                            objectName: "clearCacheButton"
-                            width: Math.min(implicitWidth, parent.width)
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: page.isRussian() ? "Очистить кэш пакетов" : "Clear package cache"
-                            enabled: !cacheController.busy
-                            onClicked: page.openClearCacheDialog()
-                        }
-                        Label {
-                            objectName: "cacheMessage"
-                            width: parent.width
-                            visible: page.cacheMessage.length > 0
-                            wrapMode: Text.Wrap
-                            text: page.cacheMessage
-                        }
+                        wrapMode: Text.Wrap
+                        text: (page.isRussian() ? "Размер кэша: " : "Cache size: ")
+                              + (cacheController.sizeLoading ? (page.isRussian() ? "подсчёт…" : "calculating…")
+                                 : cacheController.cacheSize < 0 ? (page.isRussian() ? "недоступен" : "unavailable")
+                                 : page.formatBytes(cacheController.cacheSize))
                     }
                     Label {
-                        id: offlineLabel
-                        objectName: "offline"
-                        anchors.top: cacheControls.bottom
-                        anchors.topMargin: Theme.paddingLarge
+                        objectName: "cacheDescription"
                         x: Theme.horizontalPageMargin
                         width: parent.width - 2 * x
                         wrapMode: Text.Wrap
-                        text: "Недостающие пакеты @preview скачиваются автоматически. Первое скачивание требует интернета; " +
-                              "файлы проекта и шрифты добавьте в проект."
                         color: Theme.secondaryColor
+                        text: page.isRussian() ? "Загруженные пакеты @preview можно удалить через меню. При необходимости они будут скачаны снова."
+                                               : "Downloaded @preview packages can be cleared from the menu and downloaded again when needed."
+                    }
+                    Label {
+                        objectName: "offline"
+                        x: Theme.horizontalPageMargin
+                        width: parent.width - 2 * x
+                        wrapMode: Text.Wrap
+                        color: Theme.secondaryColor
+                        text: page.isRussian() ? "Первое скачивание пакетов требует интернета; файлы проекта и шрифты добавьте в проект."
+                                               : "Downloading packages requires Internet access; add project files and fonts to the project."
+                    }
+                    Label {
+                        objectName: "cacheMessage"
+                        x: Theme.horizontalPageMargin
+                        width: parent.width - 2 * x
+                        visible: text.length > 0
+                        height: visible ? implicitHeight : 0
+                        wrapMode: Text.Wrap
+                        text: page.cacheMessage
                     }
                 }
             }

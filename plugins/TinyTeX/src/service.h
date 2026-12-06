@@ -27,6 +27,8 @@ signals:
 
 public slots:
     QString Probe() const;
+    QString GetPackageProgress(const QDBusMessage &message, QString &package, QString &detail,
+                               quint64 &downloaded, quint64 &total) const;
     bool Compile(const QString &root, const QMap<QString, QByteArray> &files,
                  const QDBusMessage &message, QByteArray &pdf, QString &log, QString &error);
     bool CompileWithSync(const QString &root, const QMap<QString, QByteArray> &files,
@@ -44,7 +46,8 @@ private:
                const QString &log, const QString &error,
                const QByteArray &sync = QByteArray(), const QString &snapshotSource = QString());
     void compile(const QDBusMessage &request, const QString &root,
-                 const QMap<QString, QByteArray> &files, int attempt);
+                 const QMap<QString, QByteArray> &files, int attempt,
+                 const QByteArray &verifiedCatalog = QByteArray());
     void packageStatus(const QDBusMessage &request, const QString &state,
                        const QString &package, const QString &detail, quint64 downloaded, quint64 total);
     bool engineAvailable() const;
@@ -57,6 +60,8 @@ private:
     QString m_storage;
     QString m_verifier;
     QElapsedTimer m_requestTime;
+    QString m_progressOwner;
+    QVariantList m_packageProgress;
     std::function<bool()> m_windowOpener;
     bool m_busy = false;
 };

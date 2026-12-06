@@ -1,7 +1,7 @@
 Name:       ru.abedul.typst
 Summary:    Offline Typst service for Abedul
 Version:    0.1.0
-Release:    8
+Release:    10
 Group:      Qt/Qt
 License:    WTFPL AND Apache-2.0 AND LicenseRef-Typst-ThirdParty
 Source0:    %{name}-%{version}.tar.bz2

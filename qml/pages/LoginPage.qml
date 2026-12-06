@@ -9,6 +9,14 @@ Page {
                                    || (overleafClient.autoRestoreServer !== false && overleafClient.rememberedServer.length > 0)
                                    || (overleafClient.cachedAccounts && overleafClient.cachedAccounts.length > 0)
     property bool restoreStarted: false
+    PageOnboarding {
+        hostPage: page; pageKey: "login"; ready: !page.restoringServer
+        targets: ({
+            address: { item: address, flickable: loginScroll },
+            signIn: { item: signIn, flickable: loginScroll },
+            device: { item: deviceButton, flickable: loginScroll }
+        })
+    }
     function openServer(server) {
         if (overleafClient.setServer(server)) {
             overleafClient.setLastSectionLocal(false)
@@ -58,6 +66,7 @@ Page {
         visible: running
     }
     SilicaFlickable {
+        id: loginScroll
         anchors.fill: parent
         visible: !page.restoringServer
         contentHeight: column.height
@@ -100,6 +109,7 @@ Page {
                 spacing: Theme.paddingSmall
                 visible: typeof localProjects !== "undefined" && localProjects.pluginInstalled
                 Button {
+                    id: deviceButton
                     objectName: "onDevice"
                     width: parent.width - removePlaceholder.implicitWidth - parent.spacing
                     text: qsTr("On device")

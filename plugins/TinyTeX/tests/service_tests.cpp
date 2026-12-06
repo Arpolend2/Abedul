@@ -78,11 +78,37 @@ private slots:
     void compileWithSync();
     void rejectsUnauthenticatedCallers();
     void rejectsConcurrentRequests();
+    void cacheSizeReader();
     void clearsCache();
     void opensWindow();
     void realTexThroughDbus();
     void downloadsAndCompiles();
 };
+
+void ServiceTests::cacheSizeReader()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    CacheSizeReader reader(this);
+    qint64 size = -2;
+    const auto done = [&size](qint64 result) { size = result; };
+    reader.start(QDir(root.path()).filePath("missing"), QString(), done);
+    QCOMPARE(size, qint64(0));
+    QVERIFY(writeFile(QDir(root.path()).filePath("nested/file"), "123456"));
+    QVERIFY(writeFile(QDir(root.path()).filePath(".hidden"), "123"));
+    reader.start(root.path(), QString(), done);
+    QTRY_COMPARE(size, qint64(9));
+    size = -2;
+    reader.start(root.path(), QString(), done);
+    reader.start(QDir(root.path()).filePath("missing"), QString(), done);
+    QCoreApplication::processEvents();
+    QCOMPARE(size, qint64(0));
+#if defined(Q_OS_UNIX)
+    QVERIFY(QFile::link(directory.path(), QDir(root.path()).filePath("link")));
+    reader.start(root.path(), QString(), done);
+    QTRY_COMPARE(size, qint64(-1));
+#endif
+}
 
 void ServiceTests::opensWindow()
 {
@@ -272,7 +298,7 @@ void ServiceTests::initTestCase()
     launcher = QDir(directory.path()).filePath(QStringLiteral("launcher"));
     QVERIFY(writeFile(QDir(texRoot).filePath(QStringLiteral("texmf.cnf")), "config"));
     QVERIFY(writeFile(QDir(texRoot).filePath(QStringLiteral("texmf-var/web2c/pdftex/pdflatex.fmt")), "format"));
-    QVERIFY(writeFile(launcher, "#!/bin/sh\nshift 4\nexec \"$@\"\n", true));
+    QVERIFY(writeFile(launcher, "#!/bin/sh\nshift 3\nexec \"$@\"\n", true));
     QVERIFY(writeFile(engine, "#!/bin/sh\n"
                       "for arg in \"$@\"; do case \"$arg\" in -output-directory=*) out=${arg#*=};; esac; done\n"
                       "/bin/sleep 1\nprintf '%%PDF-1.4\\n' > \"$out/abedul.pdf\"\n", true));

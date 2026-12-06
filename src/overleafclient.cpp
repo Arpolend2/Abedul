@@ -21,6 +21,7 @@
 #include <QTimer>
 #include <QDateTime>
 #include <QSettings>
+#include "onboardingstore.h"
 #include <QUrlQuery>
 #include <QRegularExpression>
 #include <QHttpMultiPart>
@@ -134,6 +135,26 @@ void OverleafClient::reportConnectionError(const QString &message)
     if (m_offline)
         setError(message);
 }
+bool OverleafClient::onboardingSeen(const QString &page) const
+{
+    return OnboardingStore::seen(page);
+}
+
+bool OverleafClient::finishOnboarding(const QString &page)
+{
+    return OnboardingStore::finish(page);
+}
+
+bool OverleafClient::onboardingDisabled() const
+{
+    return OnboardingStore::disabled();
+}
+
+bool OverleafClient::disableOnboarding()
+{
+    return OnboardingStore::disable();
+}
+
 QVariantList OverleafClient::cachedAccounts() const
 {
     return QSettings().value(QStringLiteral("cachedAccounts")).toList();

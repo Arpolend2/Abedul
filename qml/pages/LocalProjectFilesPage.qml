@@ -5,6 +5,14 @@ import Aurora.Controls 1.0
 
 Page {
     id: page
+    PageOnboarding {
+        hostPage: page; pageKey: "local-project-files"
+        targets: ({
+            create: { item: createFile, flickable: appBarScroll },
+            upload: { item: importFiles, flickable: appBarScroll },
+            list: { item: list.currentItem, flickable: list }
+        })
+    }
     objectName: "localProjectFilesPage"
     allowedOrientations: Orientation.All
     property string projectId
@@ -385,6 +393,13 @@ Page {
         boundsBehavior: Flickable.StopAtBounds
         clip: true
         HorizontalScrollDecorator {}
+        Rectangle {
+            objectName: "filesAppBarBackground"
+            parent: createFile.parent ? createFile.parent.parent : null
+            anchors.fill: parent
+            z: -1
+            color: Theme.colorScheme === Theme.LightOnDark ? "black" : "white"
+        }
     }
 
     AppBar {

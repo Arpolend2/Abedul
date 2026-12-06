@@ -3,10 +3,13 @@
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQmlProperty>
+#include <QQmlListReference>
 #include <QJSValue>
 #include <QScopedPointer>
 #include <QTemporaryDir>
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QImage>
 #include <QFontMetricsF>
 #include <QPainter>
@@ -17,6 +20,8 @@
 #include <QQuickWindow>
 #include <QQuickRenderControl>
 #include <QQuickTextDocument>
+#include <QTouchDevice>
+#include <qpa/qwindowsysteminterface.h>
 #include <QWheelEvent>
 #include <QSettings>
 #include <QStandardPaths>
@@ -26,6 +31,7 @@
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTextLayout>
+#include <cmath>
 #include "draftstore.h"
 #include "overleafclient.h"
 #include "latexhighlighter.h"
@@ -860,6 +866,10 @@ class AutoLoginTests : public QObject
 private slots:
     void initTestCase();
     void doubleTapRespectsClipping();
+    void mouseSourceDistinguishesSynthesizedEvents();
+    void editorMouseSelectionAndContextMenu();
+    void editorPaneDividerMouseDrag();
+    void editorDirectionalGestureFollowsPageRotation();
     void loadsPdfGeometry();
     void automaticLoginOnlyAfterSuccessfulProjectLoad();
     void interfaceComponentsLoad();
@@ -944,6 +954,7 @@ void AutoLoginTests::initTestCase()
     qmlRegisterType<LatexHighlighter>("Abedul", 1, 0, "LatexHighlighter");
     qmlRegisterType<PdfGeometry>("Abedul", 1, 0, "PdfGeometry");
     qmlRegisterType<DoubleTapMonitor>("Abedul", 1, 0, "DoubleTapMonitor");
+    qmlRegisterType<MouseSelectionMonitor>("Abedul", 1, 0, "MouseSelectionMonitor");
     qmlRegisterType<CompletionKeyFilter>("Abedul", 1, 0, "CompletionKeyFilter");
     qmlRegisterType<OpenRouterClient>("Abedul", 1, 0, "OpenRouterClient");
     qmlRegisterType<WolframAlphaClient>("Abedul", 1, 0, "WolframAlphaClient");
@@ -971,6 +982,669 @@ void AutoLoginTests::doubleTapRespectsClipping()
                         Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
     QCoreApplication::sendEvent(&window, &clipped);
     QCOMPARE(spy.count(), 1);
+    monitor.setMouseEnabled(false);
+    QCoreApplication::sendEvent(&window, &inside);
+    QCOMPARE(spy.count(), 1);
+}
+
+void AutoLoginTests::mouseSourceDistinguishesSynthesizedEvents()
+{
+    QQuickWindow window;
+    QQuickItem target(window.contentItem());
+    target.setSize(QSizeF(100, 100));
+    MouseSelectionMonitor monitor;
+    monitor.setTarget(&target);
+    QSignalSpy observed(&monitor, SIGNAL(inputObserved(QString,int,int,qreal,qreal)));
+    const QPointF point(20, 20);
+    QMouseEvent touch(QEvent::MouseButtonPress, point, point, point,
+                      Qt::LeftButton, Qt::LeftButton, Qt::NoModifier,
+                      Qt::MouseEventSynthesizedByQt);
+    QCoreApplication::sendEvent(&window, &touch);
+    QVERIFY(!monitor.nativeMouse());
+    QMouseEvent press(QEvent::MouseButtonPress, point,
+                      Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(&window, &press);
+    QVERIFY(monitor.nativeMouse());
+    QCoreApplication::sendEvent(&window, &touch);
+    QVERIFY(!monitor.nativeMouse());
+    QCOMPARE(observed.count(), 3);
+    QCOMPARE(observed.at(0).at(0).toString(), QStringLiteral("mouse-press"));
+    QCOMPARE(observed.at(0).at(1).toInt(), int(Qt::MouseEventSynthesizedByQt));
+    QCOMPARE(observed.at(1).at(1).toInt(), int(Qt::MouseEventNotSynthesized));
+}
+
+void AutoLoginTests::editorMouseSelectionAndContextMenu()
+{
+    QTemporaryDir logName;
+    QVERIFY(logName.isValid());
+    struct DiagnosticDataGuard {
+        QString oldOrg = QCoreApplication::organizationName();
+        QString oldApp = QCoreApplication::applicationName();
+        bool oldTestMode = QStandardPaths::isTestModeEnabled();
+        QString path;
+        ~DiagnosticDataGuard() {
+            if (!path.isEmpty()) {
+                QFile::remove(QDir(path).filePath(QStringLiteral("editor-input-diagnostic.log")));
+                QDir().rmdir(path);
+            }
+            QCoreApplication::setOrganizationName(oldOrg);
+            QCoreApplication::setApplicationName(oldApp);
+            QStandardPaths::setTestModeEnabled(oldTestMode);
+        }
+    } diagnosticData;
+    QStandardPaths::setTestModeEnabled(true);
+    QCoreApplication::setOrganizationName(QStringLiteral("AbedulTest"));
+    QCoreApplication::setApplicationName(QFileInfo(logName.path()).fileName());
+    diagnosticData.path = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    QTemporaryDir directory;
+    DraftStore drafts(directory.path());
+    FakePdfClient client;
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("overleafClient"), &client);
+    engine.rootContext()->setContextProperty(QStringLiteral("draftStore"), &drafts);
+    const QUrl base = QUrl::fromLocalFile(QStringLiteral(AUTO_LOGIN_QML_PATH));
+    QQmlComponent component(&engine);
+    component.setData(R"QML(
+import QtQuick 2.0
+import Sailfish.Silica 1.0
+ApplicationWindow {
+    property var editorPage
+    readonly property bool editorIsCurrent: pageStack.currentPage === editorPage
+    initialPage: Component { Page {} }
+    function openEditor() {
+        editorPage = pageStack.push(Qt.resolvedUrl("EditorPage.qml"),
+                                    { projectId: "test" }, PageStackAction.Immediate)
+    }
+}
+)QML", base);
+    QQuickRenderControl renderControl;
+    QQuickWindow window(&renderControl);
+    window.resize(600, 800);
+    window.contentItem()->setSize(window.size());
+    window.show();
+    window.requestActivate();
+    QScopedPointer<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    QQuickItem *rootItem = qobject_cast<QQuickItem *>(root.data());
+    QVERIFY(rootItem);
+    rootItem->setParentItem(window.contentItem());
+    rootItem->setSize(window.size());
+    QVERIFY(QMetaObject::invokeMethod(root.data(), "openEditor"));
+    QObject *page = root->property("editorPage").value<QObject *>();
+    QVERIFY(page);
+    page->setProperty("initialized", true);
+    page->setProperty("started", true);
+    QObject *editor = page->findChild<QObject *>(QStringLiteral("draftEditor"));
+    QObject *monitor = page->findChild<QObject *>(QStringLiteral("editorMouseSelection"));
+    QVERIFY(editor && monitor);
+    editor->setProperty("text", QStringLiteral("alpha beta gamma"));
+    page->setProperty("dirty", false);
+    QQuickItem *input = qobject_cast<QQuickItem *>(editor->property("_editor").value<QObject *>());
+    QVERIFY(input);
+    renderControl.polishItems();
+    QTRY_VERIFY(input->height() > 0);
+    const QPointF start = input->mapToScene(QPointF(1, input->height() / 2));
+    const QPointF end = input->mapToScene(QPointF(qMin(input->width() - 1, qreal(100)),
+                                                  input->height() / 2));
+    QQmlComponent overlayComponent(&engine);
+    overlayComponent.setData("import QtQuick 2.0\n"
+                             "Item { property int presses: 0; MouseArea { anchors.fill: parent; "
+                             "onPressed: parent.presses++ } }", QUrl());
+    QScopedPointer<QObject> overlay(overlayComponent.create());
+    QQuickItem *overlayItem = qobject_cast<QQuickItem *>(overlay.data());
+    QVERIFY(overlayItem);
+    overlayItem->setParentItem(window.contentItem());
+    overlayItem->setZ(10000);
+    overlayItem->setPosition(start - QPointF(5, 5));
+    overlayItem->setSize(QSizeF(30, 30));
+    QMouseEvent overlayPress(QEvent::MouseButtonPress, start,
+                             Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent overlayRelease(QEvent::MouseButtonRelease, start,
+                               Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(&window, &overlayPress);
+    QCoreApplication::sendEvent(&window, &overlayRelease);
+    QCOMPARE(overlay->property("presses").toInt(), 1);
+    QVERIFY(editor->property("selectedText").toString().isEmpty());
+    overlayItem->setVisible(false);
+    QTouchDevice touchDevice;
+    touchDevice.setType(QTouchDevice::TouchScreen);
+    touchDevice.setCapabilities(QTouchDevice::Position);
+    QWindowSystemInterface::registerTouchDevice(&touchDevice);
+    QTest::touchEvent(&window, &touchDevice).press(0, start.toPoint(), &window);
+    QTest::touchEvent(&window, &touchDevice).move(0, start.toPoint() + QPoint(0, 30), &window);
+    QTest::touchEvent(&window, &touchDevice).move(0, start.toPoint() + QPoint(0, 60), &window);
+    QTest::touchEvent(&window, &touchDevice).release(0, start.toPoint() + QPoint(0, 60), &window);
+    QWindowSystemInterface::unregisterTouchDevice(&touchDevice);
+    QVERIFY(monitor->property("enabled").toBool());
+    QVERIFY(editor->property("selectedText").toString().isEmpty());
+    QTRY_VERIFY(page->property("forwardNavigation").toBool());
+    QMouseEvent press(QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent move(QEvent::MouseMove, end, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent release(QEvent::MouseButtonRelease, end, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(&window, &press);
+    QVERIFY(monitor->property("enabled").toBool());
+    QVERIFY(monitor->property("pressed").toBool());
+    QVERIFY(!page->property("backNavigation").toBool());
+    QVERIFY(!page->property("forwardNavigation").toBool());
+    QCoreApplication::sendEvent(&window, &move);
+    QCOMPARE(monitor->property("gesture").toString(), QStringLiteral("select"));
+    QCoreApplication::sendEvent(&window, &release);
+    QVERIFY(page->property("backNavigation").toBool());
+    QVERIFY(page->property("forwardNavigation").toBool());
+    QVERIFY(!editor->property("selectedText").toString().isEmpty());
+    const QString selected = editor->property("selectedText").toString();
+    QMouseEvent rightPress(QEvent::MouseButtonPress, start, Qt::RightButton, Qt::RightButton, Qt::NoModifier);
+    QMouseEvent rightRelease(QEvent::MouseButtonRelease, start, Qt::RightButton, Qt::NoButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(&window, &rightPress);
+    QCoreApplication::sendEvent(&window, &rightRelease);
+    QObject *menu = monitor->property("clipboardMenu").value<QObject *>();
+    QVERIFY(menu);
+    QTRY_VERIFY(menu->property("opened").toBool());
+    QCOMPARE(editor->property("selectedText").toString(), selected);
+    QQmlListReference menuItems(editor, "menu", &engine);
+    QVERIFY(menuItems.isValid());
+    QVERIFY(menuItems.count() > 0);
+    QVERIFY(QMetaObject::invokeMethod(menuItems.at(0), "clicked"));
+    QCOMPARE(QGuiApplication::clipboard()->text(), selected);
+    QVERIFY(QMetaObject::invokeMethod(menu, "close"));
+    QTRY_VERIFY(!menu->property("opened").toBool());
+    QWindowSystemInterface::registerTouchDevice(&touchDevice);
+    QTest::touchEvent(&window, &touchDevice).press(0, start.toPoint(), &window);
+    QTRY_VERIFY(menu->property("opened").toBool());
+    QCOMPARE(editor->property("selectedText").toString(), QStringLiteral("alpha"));
+    QTest::touchEvent(&window, &touchDevice).release(0, start.toPoint(), &window);
+    QWindowSystemInterface::unregisterTouchDevice(&touchDevice);
+    QVERIFY(QMetaObject::invokeMethod(menu, "close"));
+    QTRY_VERIFY(!menu->property("opened").toBool());
+
+    QObject *codePane = page->findChild<QObject *>(QStringLiteral("editorCodePane"));
+    QVERIFY(codePane);
+    editor->setProperty("text", QStringLiteral("alpha beta gamma delta\n").repeated(100));
+    page->setProperty("dirty", false);
+    editor->setProperty("cursorPosition", 0);
+    renderControl.polishItems();
+    QCoreApplication::processEvents();
+    renderControl.polishItems();
+    QVERIFY(codePane->property("contentHeight").toReal() > codePane->property("height").toReal());
+    const QPointF touchStart = input->mapToScene(QPointF(1, 15));
+    const QPointF touchHorizontal = touchStart + QPointF(100, 0);
+    const QPointF touchMultiline = touchHorizontal + QPointF(0, 70);
+    const qreal selectionScroll = codePane->property("contentY").toReal();
+    QWindowSystemInterface::registerTouchDevice(&touchDevice);
+    QTest::touchEvent(&window, &touchDevice).press(0, touchStart.toPoint(), &window);
+    QVERIFY(!page->property("backNavigation").toBool());
+    QTest::touchEvent(&window, &touchDevice).move(0, touchHorizontal.toPoint(), &window);
+    renderControl.polishItems();
+    QCOMPARE(monitor->property("gesture").toString(), QStringLiteral("select"));
+    QTest::touchEvent(&window, &touchDevice).move(0, touchMultiline.toPoint(), &window);
+    renderControl.polishItems();
+    QCOMPARE(monitor->property("gesture").toString(), QStringLiteral("select"));
+    QVERIFY(editor->property("selectedText").toString().contains(QLatin1Char('\n')));
+    QCOMPARE(codePane->property("contentY").toReal(), selectionScroll);
+    QVERIFY(root->property("editorIsCurrent").toBool());
+    QTest::touchEvent(&window, &touchDevice).release(0, touchMultiline.toPoint(), &window);
+    QVERIFY(page->property("backNavigation").toBool());
+    QVERIFY(monitor->property("gesture").toString().isEmpty());
+    QWindowSystemInterface::unregisterTouchDevice(&touchDevice);
+
+    editor->setProperty("cursorPosition", 0);
+    const QPointF scrollStart = input->mapToScene(QPointF(1, 120));
+    const qreal scrollBefore = codePane->property("contentY").toReal();
+    QMouseEvent scrollPress(QEvent::MouseButtonPress, scrollStart,
+                            Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(&window, &scrollPress);
+    for (int dy = 20; dy <= 100; dy += 20) {
+        QMouseEvent scrollMove(QEvent::MouseMove, scrollStart - QPointF(0, dy),
+                               Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(&window, &scrollMove);
+        QTest::qWait(20);
+    }
+    QVERIFY(editor->property("selectedText").toString().isEmpty());
+    QVERIFY(!page->property("backNavigation").toBool());
+    QVERIFY(codePane->property("contentY").toReal() > scrollBefore);
+    QMouseEvent scrollHorizontal(QEvent::MouseMove, scrollStart + QPointF(100, -100),
+                                 Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(&window, &scrollHorizontal);
+    QVERIFY(editor->property("selectedText").toString().isEmpty());
+    QVERIFY(root->property("editorIsCurrent").toBool());
+    QMouseEvent scrollRelease(QEvent::MouseButtonRelease, scrollStart - QPointF(0, 100),
+                              Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(&window, &scrollRelease);
+    QVERIFY(page->property("backNavigation").toBool());
+    QVERIFY(QMetaObject::invokeMethod(codePane, "cancelFlick"));
+    codePane->setProperty("contentY", 0);
+    renderControl.polishItems();
+
+    const QPointF fingerScrollStart = input->mapToScene(QPointF(1, 120));
+    QWindowSystemInterface::registerTouchDevice(&touchDevice);
+    QTest::touchEvent(&window, &touchDevice).press(0, fingerScrollStart.toPoint(), &window);
+    for (int dy = 20; dy <= 100; dy += 20) {
+        QTest::touchEvent(&window, &touchDevice).move(
+                    0, (fingerScrollStart - QPointF(0, dy)).toPoint(), &window);
+        renderControl.polishItems();
+        QTest::qWait(20);
+    }
+    QVERIFY(editor->property("selectedText").toString().isEmpty());
+    QVERIFY(codePane->property("contentY").toReal() > 0);
+    QVERIFY(!page->property("backNavigation").toBool());
+    QTest::touchEvent(&window, &touchDevice).move(
+                0, (fingerScrollStart + QPointF(100, -100)).toPoint(), &window);
+    renderControl.polishItems();
+    QVERIFY(editor->property("selectedText").toString().isEmpty());
+    QVERIFY(root->property("editorIsCurrent").toBool());
+    QTest::touchEvent(&window, &touchDevice).release(
+                0, (fingerScrollStart - QPointF(0, 100)).toPoint(), &window);
+    QWindowSystemInterface::unregisterTouchDevice(&touchDevice);
+    QVERIFY(page->property("backNavigation").toBool());
+    QVERIFY(QMetaObject::invokeMethod(codePane, "cancelFlick"));
+    codePane->setProperty("contentY", 0);
+    renderControl.polishItems();
+
+    const QPointF diagonalStart = input->mapToScene(QPointF(1, 15));
+    QMouseEvent diagonalPress(QEvent::MouseButtonPress, diagonalStart,
+                              Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent diagonalMove(QEvent::MouseMove, diagonalStart + QPointF(100, 20),
+                             Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent multilineMove(QEvent::MouseMove, diagonalStart + QPointF(100, 70),
+                              Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(&window, &diagonalPress);
+    QCoreApplication::sendEvent(&window, &diagonalMove);
+    QCOMPARE(monitor->property("gesture").toString(), QStringLiteral("select"));
+    QCoreApplication::sendEvent(&window, &multilineMove);
+    QVERIFY(editor->property("selectedText").toString().contains(QLatin1Char('\n')));
+    QCOMPARE(codePane->property("contentY").toReal(), qreal(0));
+    const QString wheelSelection = editor->property("selectedText").toString();
+    QWheelEvent wheel(diagonalStart + QPointF(100, 70), -120, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(&window, &wheel);
+    QTRY_VERIFY(codePane->property("contentY").toReal() > 0);
+    QCOMPARE(editor->property("selectedText").toString(), wheelSelection);
+    QCOMPARE(monitor->property("gesture").toString(), QStringLiteral("select"));
+    MouseSelectionMonitor *source = editor->findChild<MouseSelectionMonitor *>();
+    QVERIFY(source);
+    source->cancelContact();
+    QVERIFY(!monitor->property("pressed").toBool());
+    QVERIFY(monitor->property("gesture").toString().isEmpty());
+    QVERIFY(page->property("backNavigation").toBool());
+    QVERIFY(page->property("forwardNavigation").toBool());
+    QMouseEvent diagonalRelease(QEvent::MouseButtonRelease, diagonalStart + QPointF(100, 70),
+                                Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(&window, &diagonalRelease);
+    QVERIFY(QMetaObject::invokeMethod(codePane, "cancelFlick"));
+    codePane->setProperty("contentY", 0);
+    renderControl.polishItems();
+    QWindowSystemInterface::registerTouchDevice(&touchDevice);
+    QTest::touchEvent(&window, &touchDevice).press(0, diagonalStart.toPoint(), &window);
+    QTest::touchEvent(&window, &touchDevice).move(
+                0, (diagonalStart + QPointF(100, 20)).toPoint(), &window);
+    renderControl.polishItems();
+    QVERIFY(monitor->property("pressed").toBool());
+    QWindowSystemInterface::handleTouchCancelEvent(&window, &touchDevice);
+    QCoreApplication::processEvents();
+    QWindowSystemInterface::unregisterTouchDevice(&touchDevice);
+    QVERIFY(!monitor->property("pressed").toBool());
+    QVERIFY(page->property("backNavigation").toBool());
+    QVERIFY(page->property("forwardNavigation").toBool());
+    QCoreApplication::sendEvent(&window, &diagonalPress);
+    QCoreApplication::sendEvent(&window, &diagonalMove);
+    QVERIFY(monitor->property("pressed").toBool());
+    QVERIFY(!page->property("backNavigation").toBool());
+    page->setProperty("orientation", Qt::LandscapeOrientation);
+    QVERIFY(!monitor->property("pressed").toBool());
+    QVERIFY(page->property("backNavigation").toBool());
+    QVERIFY(page->property("forwardNavigation").toBool());
+    QFile log(QDir(diagnosticData.path).filePath(QStringLiteral("editor-input-diagnostic.log")));
+    QVERIFY(log.open(QIODevice::ReadOnly));
+    const QByteArray records = log.readAll();
+    log.close();
+    QVERIFY(records.contains("input=touch-begin"));
+    QVERIFY(records.contains("deviceNameHash="));
+    QVERIFY(records.contains("pointFlags="));
+    QVERIFY(records.contains("pressure="));
+    QVERIFY(records.contains("input=mouse-press source=0"));
+    QVERIFY(records.contains("area-pressed button=1 accepted=true"));
+    QVERIFY(records.contains("pageStarted=true"));
+    QVERIFY(!records.contains("alpha beta gamma"));
+    for (int i = 0; i < 200; ++i)
+        source->recordDiagnostic(QString(400, QLatin1Char('x')));
+    source->recordDiagnostic(QStringLiteral("last-record"));
+    QVERIFY(log.open(QIODevice::ReadOnly));
+    QVERIFY(log.size() <= 64 * 1024);
+    QVERIFY(log.readAll().contains("last-record"));
+}
+
+void AutoLoginTests::editorDirectionalGestureFollowsPageRotation()
+{
+    struct TestModeGuard {
+        bool old = QStandardPaths::isTestModeEnabled();
+        ~TestModeGuard() { QStandardPaths::setTestModeEnabled(old); }
+    } testMode;
+    QStandardPaths::setTestModeEnabled(true);
+    QTemporaryDir directory;
+    DraftStore drafts(directory.path());
+    FakePdfClient client;
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("overleafClient"), &client);
+    engine.rootContext()->setContextProperty(QStringLiteral("draftStore"), &drafts);
+    QQmlComponent component(&engine);
+    component.setData(R"QML(
+import QtQuick 2.0
+import Sailfish.Silica 1.0
+ApplicationWindow {
+    property var editorPage
+    initialPage: Component { Page {} }
+    function openEditor() {
+        editorPage = pageStack.push(Qt.resolvedUrl("EditorPage.qml"),
+                                    { projectId: "test" }, PageStackAction.Immediate)
+    }
+}
+)QML", QUrl::fromLocalFile(QStringLiteral(AUTO_LOGIN_QML_PATH)));
+    QQuickRenderControl renderControl;
+    QQuickWindow window(&renderControl);
+    window.resize(800, 800);
+    window.contentItem()->setSize(window.size());
+    window.show();
+    window.requestActivate();
+    QScopedPointer<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    QQuickItem *rootItem = qobject_cast<QQuickItem *>(root.data());
+    QVERIFY(rootItem);
+    rootItem->setParentItem(window.contentItem());
+    rootItem->setSize(window.size());
+    QVERIFY(QMetaObject::invokeMethod(root.data(), "openEditor"));
+    QQuickItem *page = qobject_cast<QQuickItem *>(root->property("editorPage").value<QObject *>());
+    QVERIFY(page);
+    page->setProperty("initialized", true);
+    page->setProperty("started", true);
+    QObject *editor = page->findChild<QObject *>(QStringLiteral("draftEditor"));
+    QObject *area = page->findChild<QObject *>(QStringLiteral("editorMouseSelection"));
+    QObject *codePane = page->findChild<QObject *>(QStringLiteral("editorCodePane"));
+    QVERIFY(editor && area && codePane);
+    MouseSelectionMonitor *monitor = editor->findChild<MouseSelectionMonitor *>();
+    QVERIFY(monitor);
+    QQuickItem *input = qobject_cast<QQuickItem *>(editor->property("_editor").value<QObject *>());
+    QVERIFY(input);
+    editor->setProperty("text", QStringLiteral("alpha beta gamma delta\n").repeated(100));
+    page->setProperty("dirty", false);
+    QTouchDevice touchDevice;
+    touchDevice.setType(QTouchDevice::TouchScreen);
+    touchDevice.setCapabilities(QTouchDevice::Position);
+    QWindowSystemInterface::registerTouchDevice(&touchDevice);
+
+    const auto reset = [&]() {
+        QVERIFY(QMetaObject::invokeMethod(codePane, "cancelFlick"));
+        QTest::qWait(500);
+        QVERIFY(QMetaObject::invokeMethod(codePane, "cancelFlick"));
+        codePane->setProperty("contentY", 0);
+        editor->setProperty("cursorPosition", 0);
+        renderControl.polishItems();
+        QTest::qWait(100);
+        renderControl.polishItems();
+        QTRY_COMPARE(codePane->property("contentY").toReal(), 0.0);
+    };
+    const auto scene = [&](const QPointF &local) { return input->mapToScene(local).toPoint(); };
+
+    // Reproduce Silica Page's final orientation state (Page.qml 'Transposed' + orientationState):
+    // the centred page gets Screen.angleBetween() rotation and swapped dimensions, while
+    // QWindow, QTouchEvent and QMouseEvent coordinates stay unrotated (as in the device log).
+    // Setting ApplicationWindow.deviceOrientation itself crashes on the headless minimal QPA.
+    const qreal portraitWidth = page->width();
+    const qreal portraitHeight = page->height();
+    const auto orientPage = [&](int orientation, int rotation) {
+        page->setProperty("orientation", orientation);
+        page->setRotation(rotation);
+        page->setWidth(rotation % 180 ? portraitHeight : portraitWidth);
+        page->setHeight(rotation % 180 ? portraitWidth : portraitHeight);
+        renderControl.polishItems();
+        QCOMPARE(int(qRound(page->rotation())) % 360, rotation);
+    };
+    const struct { int orientation; int rotation; } orientations[] = {
+        { Qt::PortraitOrientation, 0 },
+        { Qt::LandscapeOrientation, 90 },
+        { Qt::InvertedLandscapeOrientation, 270 },
+        { Qt::InvertedPortraitOrientation, 180 },
+        { Qt::PortraitOrientation, 0 }
+    };
+    for (const auto &entry : orientations) {
+        const int rotation = entry.rotation;
+        orientPage(entry.orientation, rotation);
+        reset();
+        const QString context = QStringLiteral("orientation %1 rotation %2")
+                .arg(entry.orientation).arg(rotation);
+
+        // Visually horizontal with a small vertical component: must select, then extend across lines.
+        const QPointF start(1, 15);
+        const QPoint sceneStart = scene(start);
+        const QPoint sceneDiagonal = scene(start + QPointF(100, 20));
+        if (rotation % 180)
+            QVERIFY2(qAbs(sceneDiagonal.y() - sceneStart.y()) > qAbs(sceneDiagonal.x() - sceneStart.x()),
+                     qPrintable(context));
+        const qreal selectionScroll = codePane->property("contentY").toReal();
+        QTest::touchEvent(&window, &touchDevice).press(0, sceneStart, &window);
+        QVERIFY2(monitor->contactActive(), qPrintable(context));
+        QVERIFY2(!page->property("backNavigation").toBool(), qPrintable(context));
+        QTest::touchEvent(&window, &touchDevice).move(0, sceneDiagonal, &window);
+        renderControl.polishItems();
+        QCOMPARE(monitor->dragDirection(), QStringLiteral("select"));
+        QCOMPARE(area->property("gesture").toString(), QStringLiteral("select"));
+        QTest::touchEvent(&window, &touchDevice).move(0, scene(start + QPointF(100, 70)), &window);
+        renderControl.polishItems();
+        QVERIFY2(editor->property("selectedText").toString().contains(QLatin1Char('\n')),
+                 qPrintable(context));
+        QCOMPARE(codePane->property("contentY").toReal(), selectionScroll);
+        QTest::touchEvent(&window, &touchDevice).release(0, scene(start + QPointF(100, 70)), &window);
+        QVERIFY2(page->property("backNavigation").toBool(), qPrintable(context));
+        reset();
+
+        // Visually vertical with a small horizontal component: must scroll, never select.
+        const QPointF scrollStart(10, 200);
+        QTest::touchEvent(&window, &touchDevice).press(0, scene(scrollStart), &window);
+        QTest::touchEvent(&window, &touchDevice).move(0, scene(scrollStart + QPointF(15, -40)), &window);
+        renderControl.polishItems();
+        QCOMPARE(monitor->dragDirection(), QStringLiteral("scroll"));
+        for (int dy = 60; dy <= 120; dy += 20) {
+            QTest::touchEvent(&window, &touchDevice).move(
+                        0, scene(scrollStart + QPointF(15, -dy)), &window);
+            renderControl.polishItems();
+        }
+        QVERIFY2(editor->property("selectedText").toString().isEmpty(), qPrintable(context));
+        QTest::touchEvent(&window, &touchDevice).release(0, scene(scrollStart + QPointF(15, -120)),
+                                                         &window);
+        QVERIFY2(!monitor->contactActive(), qPrintable(context));
+        reset();
+    }
+    // Native mouse events use the same unrotated window coordinates.
+    orientPage(Qt::LandscapeOrientation, 90);
+    reset();
+    const QPointF mouseStart = input->mapToScene(QPointF(1, 15));
+    QMouseEvent press(QEvent::MouseButtonPress, mouseStart, Qt::LeftButton, Qt::LeftButton,
+                      Qt::NoModifier);
+    QMouseEvent move(QEvent::MouseMove, input->mapToScene(QPointF(100, 20)), Qt::NoButton,
+                     Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent release(QEvent::MouseButtonRelease, input->mapToScene(QPointF(100, 20)),
+                        Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(&window, &press);
+    QCoreApplication::sendEvent(&window, &move);
+    QCOMPARE(monitor->dragDirection(), QStringLiteral("select"));
+    QCoreApplication::sendEvent(&window, &release);
+    QVERIFY(!editor->property("selectedText").toString().isEmpty());
+    QWindowSystemInterface::unregisterTouchDevice(&touchDevice);
+}
+
+void AutoLoginTests::editorPaneDividerMouseDrag()
+{
+    QTemporaryDir directory;
+    DraftStore drafts(directory.path());
+    FakePdfClient client;
+    client.twoPaneLayout = true;
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("overleafClient"), &client);
+    engine.rootContext()->setContextProperty(QStringLiteral("draftStore"), &drafts);
+    const QUrl base = QUrl::fromLocalFile(QStringLiteral(AUTO_LOGIN_QML_PATH));
+    QQmlComponent component(&engine);
+    component.setData(R"QML(
+import QtQuick 2.0
+import Sailfish.Silica 1.0
+ApplicationWindow {
+    property var editorPage
+    property var stack: pageStack
+    property color accentColor: Theme.highlightColor
+    initialPage: Component { Page {} }
+    Component { id: otherPage; Page {} }
+    function openEditor() {
+        editorPage = pageStack.push(Qt.resolvedUrl("EditorPage.qml"),
+                                    { projectId: "test" }, PageStackAction.Immediate)
+    }
+    function pushOther() { pageStack.push(otherPage, {}, PageStackAction.Immediate) }
+    function back() { pageStack.navigateBack(PageStackAction.Immediate) }
+}
+)QML", base);
+    QQuickRenderControl renderControl;
+    QQuickWindow window(&renderControl);
+    window.resize(1000, 600);
+    window.contentItem()->setSize(window.size());
+    window.show();
+    window.requestActivate();
+    QScopedPointer<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    QQuickItem *rootItem = qobject_cast<QQuickItem *>(root.data());
+    QVERIFY(rootItem);
+    rootItem->setParentItem(window.contentItem());
+    rootItem->setSize(window.size());
+    QVERIFY(QMetaObject::invokeMethod(root.data(), "openEditor"));
+    QObject *page = root->property("editorPage").value<QObject *>();
+    QObject *stack = root->property("stack").value<QObject *>();
+    QVERIFY(page && stack);
+    page->setProperty("initialized", true);
+    page->setProperty("started", true);
+    QQuickItem *panes = page->findChild<QQuickItem *>(QStringLiteral("editorPanes"));
+    QQuickItem *divider = page->findChild<QQuickItem *>(QStringLiteral("paneDivider"));
+    QQuickItem *strip = page->findChild<QQuickItem *>(QStringLiteral("paneDividerStrip"));
+    QQuickItem *editorPane = page->findChild<QQuickItem *>(QStringLiteral("editorCodePane"));
+    QQuickItem *pdfPane = page->findChild<QQuickItem *>(QStringLiteral("editorPdfPane"));
+    QVERIFY(panes && divider && strip && editorPane && pdfPane);
+    renderControl.polishItems();
+    QTRY_VERIFY(page->property("backNavigation").toBool());
+    QCOMPARE(stack->property("currentPage").value<QObject *>(), page);
+    QCOMPARE(strip->width(), divider->width() * 0.75);
+    const QColor normalColor = strip->property("color").value<QColor>();
+    QQuickItem *gripRow = findVisualItem(strip, QStringLiteral("paneDividerGripRow"));
+    QVERIFY(gripRow);
+    QList<QQuickItem *> grips;
+    for (QQuickItem *child : gripRow->childItems()) {
+        if (child->objectName() == QStringLiteral("paneDividerGrip"))
+            grips.append(child);
+    }
+    QCOMPARE(grips.size(), 2);
+    for (QQuickItem *grip : grips)
+        QCOMPARE(grip->property("radius").toReal(), grip->width() / 2);
+    QCOMPARE(gripRow->x() + gripRow->width() / 2, strip->width() / 2);
+    auto contrast = [](const QColor &first, const QColor &second) {
+        auto luminance = [](const QColor &color) {
+            auto channel = [](qreal value) {
+                return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
+            };
+            return 0.2126 * channel(color.redF()) + 0.7152 * channel(color.greenF())
+                    + 0.0722 * channel(color.blueF());
+        };
+        const qreal a = luminance(first), b = luminance(second);
+        return (qMax(a, b) + 0.05) / (qMin(a, b) + 0.05);
+    };
+    for (QQuickItem *grip : grips)
+        QVERIFY(contrast(normalColor, grip->property("color").value<QColor>()) >= 4.5);
+    for (bool pdfOnLeft : {false, true}) {
+        client.pdfOnLeft = pdfOnLeft;
+        emit client.pdfOnLeftChanged();
+        panes->setProperty("splitFraction", 0.5);
+        QCoreApplication::processEvents();
+        QVERIFY(divider->isVisible());
+        const qreal editorWidth = editorPane->width();
+        const qreal pdfWidth = pdfPane->width();
+        const QPointF start = divider->mapToScene(QPointF(divider->width() / 2, divider->height() / 2));
+        const QPointF end = start + QPointF(100, 0);
+        QMouseEvent press(QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent move(QEvent::MouseMove, end, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent release(QEvent::MouseButtonRelease, end, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(&window, &press);
+        QVERIFY(divider->property("pressed").toBool());
+        QCOMPARE(strip->property("color").value<QColor>(), root->property("accentColor").value<QColor>());
+        for (QQuickItem *grip : grips)
+            QVERIFY(contrast(strip->property("color").value<QColor>(), grip->property("color").value<QColor>()) >= 4.5);
+        QVERIFY(!page->property("backNavigation").toBool());
+        QVERIFY(!stack->property("backNavigation").toBool());
+        QVERIFY(!stack->property("forwardNavigation").toBool());
+        QCoreApplication::sendEvent(&window, &move);
+        QCOMPARE(stack->property("currentPage").value<QObject *>(), page);
+        QCoreApplication::sendEvent(&window, &release);
+        QCOMPARE(strip->property("color").value<QColor>(), normalColor);
+        QVERIFY(page->property("backNavigation").toBool());
+        QVERIFY(stack->property("backNavigation").toBool());
+        QVERIFY(panes->property("splitFraction").toReal() > 0.5);
+        if (pdfOnLeft) {
+            QVERIFY(pdfPane->width() > pdfWidth);
+            QVERIFY(editorPane->width() < editorWidth);
+        } else {
+            QVERIFY(editorPane->width() > editorWidth);
+            QVERIFY(pdfPane->width() < pdfWidth);
+        }
+        const QPointF boundStart = divider->mapToScene(QPointF(divider->width() / 2, divider->height() / 2));
+        const QPointF boundEnd = boundStart - QPointF(2000, 0);
+        QMouseEvent boundPress(QEvent::MouseButtonPress, boundStart, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent boundMove(QEvent::MouseMove, boundEnd, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent boundRelease(QEvent::MouseButtonRelease, boundEnd, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(&window, &boundPress);
+        QCoreApplication::sendEvent(&window, &boundMove);
+        QCoreApplication::sendEvent(&window, &boundRelease);
+        QVERIFY(editorPane->width() >= panes->property("minimumPaneWidth").toReal());
+        QVERIFY(pdfPane->width() >= panes->property("minimumPaneWidth").toReal());
+    }
+    panes->setProperty("splitFraction", 0.5);
+    QTouchDevice touchDevice;
+    touchDevice.setType(QTouchDevice::TouchScreen);
+    touchDevice.setCapabilities(QTouchDevice::Position);
+    QWindowSystemInterface::registerTouchDevice(&touchDevice);
+    const QPoint touchStart = divider->mapToScene(QPointF(divider->width() / 2, divider->height() / 2)).toPoint();
+    const QPoint touchEnd = touchStart + QPoint(100, 0);
+    const qreal touchEditorWidth = editorPane->width();
+    const qreal touchPdfWidth = pdfPane->width();
+    QTest::touchEvent(&window, &touchDevice).press(0, touchStart, &window);
+    QVERIFY(divider->property("pressed").toBool());
+    QVERIFY(!stack->property("backNavigation").toBool());
+    QTest::touchEvent(&window, &touchDevice).move(0, touchEnd, &window);
+    QCOMPARE(stack->property("currentPage").value<QObject *>(), page);
+    QTest::touchEvent(&window, &touchDevice).release(0, touchEnd, &window);
+    QWindowSystemInterface::unregisterTouchDevice(&touchDevice);
+    QVERIFY(stack->property("backNavigation").toBool());
+    QVERIFY(editorPane->width() < touchEditorWidth);
+    QVERIFY(pdfPane->width() > touchPdfWidth);
+
+    QPointF start = divider->mapToScene(QPointF(divider->width() / 2, divider->height() / 2));
+    QMouseEvent press(QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(&window, &press);
+    QVERIFY(divider->property("pressed").toBool());
+    divider->ungrabMouse();
+    QVERIFY(!divider->property("pressed").toBool());
+    QCOMPARE(strip->property("color").value<QColor>(), normalColor);
+    QVERIFY(stack->property("backNavigation").toBool());
+
+    QCoreApplication::sendEvent(&window, &press);
+    QVERIFY(divider->property("pressed").toBool());
+    rootItem->setSize(QSizeF(600, 1000));
+    QTRY_VERIFY(!divider->isVisible());
+    QVERIFY(!divider->property("pressed").toBool());
+    QVERIFY(stack->property("backNavigation").toBool());
+    rootItem->setSize(QSizeF(1000, 600));
+    QTRY_VERIFY(divider->isVisible());
+
+    start = divider->mapToScene(QPointF(divider->width() / 2, divider->height() / 2));
+    QMouseEvent lastPress(QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(&window, &lastPress);
+    QVERIFY(divider->property("pressed").toBool());
+    QVERIFY(QMetaObject::invokeMethod(root.data(), "pushOther"));
+    QTRY_VERIFY(!divider->property("pressed").toBool());
+    QVERIFY(page->property("backNavigation").toBool());
+    QVERIFY(QMetaObject::invokeMethod(root.data(), "back"));
+    QTRY_COMPARE(stack->property("currentPage").value<QObject *>(), page);
+    QVERIFY(stack->property("backNavigation").toBool());
 }
 
 void AutoLoginTests::loadsPdfGeometry()
@@ -6322,12 +6996,25 @@ void AutoLoginTests::editorSettingsAndZoom()
     pageItem->setSize(QSizeF(800, 600));
     QQuickItem *code = page->findChild<QQuickItem *>(QStringLiteral("editorCodePane"));
     QQuickItem *pdf = page->findChild<QQuickItem *>(QStringLiteral("editorPdfPane"));
-    QVERIFY(code && pdf);
+    QQuickItem *panes = page->findChild<QQuickItem *>(QStringLiteral("editorPanes"));
+    QQuickItem *divider = page->findChild<QQuickItem *>(QStringLiteral("paneDivider"));
+    QVERIFY(code && pdf && panes && divider);
     QVERIFY(code->x() < pdf->x());
+    QVERIFY(divider->isVisible());
+    panes->setProperty("splitFraction", 0.25);
+    QVERIFY(code->width() < pdf->width());
+    QCOMPARE(code->width() + divider->width() + pdf->width(), panes->width());
     client.pdfOnLeft = true;
     emit client.pdfOnLeftChanged();
     QVERIFY(pdf->x() < code->x());
+    QVERIFY(pdf->width() < code->width());
+    QCOMPARE(pdf->width() + divider->width() + code->width(), panes->width());
+    panes->setProperty("splitFraction", 0.0);
+    QVERIFY(pdf->width() > 0);
+    panes->setProperty("splitFraction", 1.0);
+    QVERIFY(code->width() > 0);
     pageItem->setSize(QSizeF(600, 800));
+    QVERIFY(!divider->isVisible());
     QCOMPARE(code->width(), qobject_cast<QQuickItem *>(code->parentItem())->width());
     QCOMPARE(code->x(), 0.0);
     QVERIFY(client.twoPaneLayout);

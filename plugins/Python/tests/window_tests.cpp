@@ -28,9 +28,20 @@ private slots:
             QQuickItem *page = nullptr;
             QTRY_VERIFY((page = root->findChild<QQuickItem *>(QStringLiteral("pythonInfoPage"))));
             QQuickItem *content = page->findChild<QQuickItem *>(QStringLiteral("pythonInfoContent"));
+            QQuickItem *scroll = page->findChild<QQuickItem *>(QStringLiteral("pythonInfoScroll"));
             QVERIFY(content);
+            QVERIFY(scroll);
             QTRY_VERIFY(content->width() > 0);
             QVERIFY(content->width() <= page->width());
+            QVERIFY(scroll->property("contentHeight").toReal() >= content->height());
+            for (const char *name : {"description", "instructions"}) {
+                QQuickItem *label = page->findChild<QQuickItem *>(QString::fromLatin1(name));
+                QVERIFY(label);
+                QVERIFY(label->width() > 0);
+                QVERIFY(label->x() >= 0);
+                QVERIFY(label->x() + label->width() <= page->width() + 1);
+                QVERIFY(label->property("paintedWidth").toReal() <= label->width() + 1);
+            }
         }
         root->setParentItem(nullptr);
     }

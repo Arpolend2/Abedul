@@ -20,11 +20,12 @@ Rectangle {
                              : typstPackages ? qsTr("Typst package") : qsTr("TeX package information")
 
     anchors.centerIn: parent
+    z: 3
     width: parent ? Math.max(0, Math.min(parent.width - 2 * Theme.horizontalPageMargin, Theme.dp(480)))
                   : Theme.dp(480)
     height: contents.implicitHeight + 4 * Theme.paddingLarge
     radius: Theme.paddingMedium
-    visible: compiling || saving
+    visible: compiling || saving || downloading
 
     function resetDownload() {
         downloading = false
@@ -35,7 +36,7 @@ Rectangle {
     }
 
     function handlePackageProgress(state, name, detail, received, size) {
-        if (!compiling || !source || !source.compiling || source.projectName !== projectId)
+        if (!source || source.projectName !== projectId)
             return
         if (state !== "downloading") {
             resetDownload()
@@ -48,13 +49,13 @@ Rectangle {
         downloading = true
     }
 
-    function formatBytes(value) {
-        return value.toLocaleString(Qt.locale(), "f", 0)
+    function formatMegabytes(value) {
+        return (value / 1000000).toLocaleString(Qt.locale(), "f", 2)
     }
 
     onSourceChanged: resetDownload()
     onProjectIdChanged: resetDownload()
-    onCompilingChanged: if (!compiling) resetDownload()
+    onCompilingChanged: if (!compiling && (!source || !source.compiling)) resetDownload()
 
     Connections {
         target: root.source
@@ -102,8 +103,8 @@ Rectangle {
             width: parent.width
             visible: root.downloading
             text: root.knownTotal
-                  ? qsTr("%1 / %2 bytes").arg(root.formatBytes(root.downloaded)).arg(root.formatBytes(root.total))
-                  : qsTr("%1 bytes").arg(root.formatBytes(root.downloaded))
+                  ? qsTr("%1 / %2 MB").arg(root.formatMegabytes(root.downloaded)).arg(root.formatMegabytes(root.total))
+                  : qsTr("%1 MB").arg(root.formatMegabytes(root.downloaded))
             wrapMode: Text.Wrap
             font.pixelSize: Theme.fontSizeSmall
             horizontalAlignment: Text.AlignHCenter

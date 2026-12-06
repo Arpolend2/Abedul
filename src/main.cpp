@@ -7,6 +7,7 @@
 #include <QTranslator>
 #include <QJsonObject>
 #include <QDebug>
+#include <QSysInfo>
 #include <RuntimeManager/RuntimeDispatcher>
 #include <auroraapp.h>
 #include <webenginecontext.h>
@@ -27,6 +28,7 @@
 #include "typstclient.h"
 #include "pythonclient.h"
 #include "openrequestqueue.h"
+#include "plugininstaller.h"
 
 int main(int argc, char **argv)
 {
@@ -48,6 +50,7 @@ int main(int argc, char **argv)
     qmlRegisterType<LatexHighlighter>("Abedul", 1, 0, "LatexHighlighter");
     qmlRegisterType<PdfGeometry>("Abedul", 1, 0, "PdfGeometry");
     qmlRegisterType<DoubleTapMonitor>("Abedul", 1, 0, "DoubleTapMonitor");
+    qmlRegisterType<MouseSelectionMonitor>("Abedul", 1, 0, "MouseSelectionMonitor");
     qmlRegisterType<CompletionKeyFilter>("Abedul", 1, 0, "CompletionKeyFilter");
     qmlRegisterType<OpenRouterClient>("Abedul", 1, 0, "OpenRouterClient");
     qmlRegisterType<WolframAlphaClient>("Abedul", 1, 0, "WolframAlphaClient");
@@ -61,6 +64,13 @@ int main(int argc, char **argv)
     TypstClient typst(&localProjects);
     PythonClient python(Aurora::Application::organizationPathTo(
                             QStringLiteral("python/manifest.json")).toLocalFile());
+    const QString cpu = QSysInfo::buildCpuArchitecture();
+    const QString packageArch = cpu == QStringLiteral("arm64") || cpu == QStringLiteral("aarch64")
+            ? QStringLiteral("aarch64")
+            : cpu == QStringLiteral("arm") || cpu == QStringLiteral("armv7l")
+              ? QStringLiteral("armv7hl") : QString();
+    PluginInstaller pluginInstaller(QStringLiteral(ABEDUL_VERSION),
+                                    QStringLiteral(ABEDUL_PACKAGE_RELEASE), packageArch);
     LocalProjectClient localProjectClient(&localProjects, &tinyTeX);
     localProjectClient.setTypstClient(&typst);
     OpenRequestQueue openRequests;
@@ -103,6 +113,7 @@ int main(int argc, char **argv)
     view->rootContext()->setContextProperty(QStringLiteral("tinyTeX"), &tinyTeX);
     view->rootContext()->setContextProperty(QStringLiteral("typst"), &typst);
     view->rootContext()->setContextProperty(QStringLiteral("pythonClient"), &python);
+    view->rootContext()->setContextProperty(QStringLiteral("pluginInstaller"), &pluginInstaller);
     view->rootContext()->setContextProperty(QStringLiteral("localProjectClient"), &localProjectClient);
     view->rootContext()->setContextProperty(QStringLiteral("localDraftStore"), &localDrafts);
     view->rootContext()->setContextProperty(QStringLiteral("draftStore"), &drafts);

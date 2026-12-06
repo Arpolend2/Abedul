@@ -134,6 +134,10 @@ public:
     bool interactiveCookiePending() const;
     Q_INVOKABLE void setInteractiveCookiePending(bool pending);
     Q_INVOKABLE void reportConnectionError(const QString &message);
+    Q_INVOKABLE bool onboardingSeen(const QString &page) const;
+    Q_INVOKABLE bool finishOnboarding(const QString &page);
+    Q_INVOKABLE bool onboardingDisabled() const;
+    Q_INVOKABLE bool disableOnboarding();
     Q_INVOKABLE bool openOfflineAccount(const QString &server, const QString &userId);
     Q_INVOKABLE void resumeSavedSession();
     bool autoRestoreServer() const;

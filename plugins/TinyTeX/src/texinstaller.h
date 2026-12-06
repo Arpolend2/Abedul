@@ -15,6 +15,9 @@ public:
     ~TexInstaller() override;
     bool succeeded() const;
     QString error() const;
+    // A catalog already verified earlier in the same compile request; skips its download.
+    void setVerifiedCatalog(const QByteArray &catalog);
+    QByteArray verifiedCatalog() const;
 
 signals:
     void status(const QString &state, const QString &package, const QString &detail,
@@ -36,6 +39,7 @@ private:
     QString m_verifier;
     QString m_launcher;
     QNetworkAccessManager *m_networkManager;
+    QByteArray m_verifiedCatalog;
     QString m_error;
     int m_timeoutMs;
     bool m_succeeded = false;
