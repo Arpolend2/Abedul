@@ -6,7 +6,7 @@ Summary:    Native Overleaf client for Aurora OS
 Version:    2.1.1
 Release:    21
 Group:      Qt/Qt
-License:    WTFPL and BSD-3-Clause and IJG and X11
+License:    GPL-3.0-only and BSD-3-Clause and IJG and X11
 URL:        https://github.com/Arpolend2/Abedul
 Source0:    %{name}-%{version}.tar.bz2
 
