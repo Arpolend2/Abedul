@@ -3,7 +3,7 @@ Summary:    Offline Typst service for Abedul
 Version:    0.1.0
 Release:    10
 Group:      Qt/Qt
-License:    WTFPL AND Apache-2.0 AND LicenseRef-Typst-ThirdParty
+License:    GPL-3.0-only AND Apache-2.0 AND LicenseRef-Typst-ThirdParty
 Source0:    %{name}-%{version}.tar.bz2
 
 # Keep the pinned upstream executable byte-for-byte intact.

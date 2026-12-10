@@ -104,7 +104,7 @@ typst-assets v0.15.1 font NOTICE and complete LPPL-1.3c license are also
 downloaded with pinned SHA-256 checks and installed. Embedded font licenses
 include OFL-1.1, GUST/LPPL and the DejaVu/Bitstream terms. Typst is Apache-2.0;
 see the bundled notices for upstream attribution. New wrapper code and the adapted TinyTeX
-snapshot/identity/launcher patterns use the project's WTFPL license.
+snapshot/identity/launcher patterns use the project's GPL-3.0-only license.
 This project is not an official Typst product.
 
 ## Offline and isolation

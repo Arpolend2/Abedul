@@ -3,7 +3,7 @@ Summary:    Offline TeX service for Abedul
 Version:     0.1.0
 Release:    16
 Group:      Qt/Qt
-License:    WTFPL AND GPL-3.0-or-later AND LicenseRef-TeXLive AND LicenseRef-CMSuper
+License:    GPL-3.0-only AND GPL-3.0-or-later AND LicenseRef-TeXLive AND LicenseRef-CMSuper
 Source0:    %{name}-%{version}.tar.bz2
 
 # The bundled TeX tree includes unused tools; only pdfTeX is supported.

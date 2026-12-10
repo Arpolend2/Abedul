@@ -28,7 +28,7 @@ The optional [TinyTeX](plugins/TinyTeX/README.md), [Typst](plugins/Typst/README.
 
 ## License
 
-Abedul's original code is licensed under the [GNU General Public License, version 3](LICENSE). Third-party code and the separately distributed plugins remain under their respective licenses, including the BSD-3-Clause-licensed `qml/pages/SyncPdfView.qml` and PDF Viewer.
+Abedul and its first-party TinyTeX, Typst and Python plugins are licensed under the [GNU General Public License, version 3](LICENSE). Third-party code and bundled runtimes remain under their respective licenses, including the BSD-3-Clause-licensed `qml/pages/SyncPdfView.qml` and PDF Viewer; see each plugin's license notices.
 
 ## Third-party code
 
