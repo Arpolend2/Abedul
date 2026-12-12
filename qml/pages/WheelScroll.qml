@@ -7,12 +7,23 @@ MouseArea {
     property bool trackPointer: false
     signal zoomRequested(int direction)
     signal pointerEntered()
+    signal pointerMoved(real x, real y)
+    signal pointerLeft()
+    signal wheelProcessed(real delta, bool zoom, real before, real after)
 
     anchors.fill: parent
     z: 100
     acceptedButtons: Qt.NoButton
     hoverEnabled: trackPointer
-    onEntered: pointerEntered()
+    onEntered: {
+        pointerEntered()
+        pointerMoved(mouseX, mouseY)
+    }
+    onPositionChanged: {
+        if (trackPointer && containsMouse)
+            pointerMoved(mouse.x, mouse.y)
+    }
+    onExited: pointerLeft()
 
     function moveWheel(delta) {
         var minimum = flickable.originY
@@ -21,20 +32,23 @@ MouseArea {
         flickable.contentY = Math.max(minimum,
                                       Math.min(maximum, flickable.contentY - delta))
     }
-    onWheel: {
-        var delta = wheel.pixelDelta.y !== 0
-                    ? wheel.pixelDelta.y
-                    : wheel.angleDelta.y * Theme.itemSizeSmall / 120
-        if (delta === 0) {
-            wheel.accepted = false
-            return
-        }
-        if (controlWheelZoom && (wheel.modifiers & Qt.ControlModifier)) {
+    function processWheel(angleDelta, pixelDelta, modifiers) {
+        if (!enabled || !visible || !flickable)
+            return false
+        var delta = pixelDelta !== 0 ? pixelDelta : angleDelta * Theme.itemSizeSmall / 120
+        if (delta === 0)
+            return false
+        if (controlWheelZoom && (modifiers & Qt.ControlModifier)) {
             zoomRequested(delta > 0 ? 1 : -1)
-            wheel.accepted = true
-            return
+            wheelProcessed(delta, true, flickable.contentY, flickable.contentY)
+            return true
         }
+        var before = flickable.contentY
         moveWheel(delta)
-        wheel.accepted = true
+        wheelProcessed(delta, false, before, flickable.contentY)
+        return true
+    }
+    onWheel: {
+        wheel.accepted = processWheel(wheel.angleDelta.y, wheel.pixelDelta.y, wheel.modifiers)
     }
 }

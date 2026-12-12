@@ -212,7 +212,6 @@ Page {
         return shortcuts.join("\n")
     }
     property string zoomTarget: "editor"
-    property string wheelTarget: "editor"
     property string coverSnippet: ""
     property string coverSnippetFile: ""
     property bool coverHasEdits: false
@@ -1456,6 +1455,7 @@ Page {
             pdfNavigationTimer.restart()
             scheduleCoverPdfCapture()
         } else {
+            panes.wheelPointerTarget = ""
             clearAiCompletion()
             closeWolframResult()
             closeWolframInput()
@@ -2668,8 +2668,43 @@ Page {
             readonly property real minimumPaneWidth: Math.min(Theme.dp(160), availableWidth / 2)
             readonly property real leftPaneWidth: Math.max(minimumPaneWidth,
                 Math.min(availableWidth - minimumPaneWidth, availableWidth * splitFraction))
-            onSideBySideChanged: pdfNavigationTimer.restart()
+            property string wheelPointerTarget: ""
+            property point wheelPointerScene: Qt.point(0, 0)
+            property string wheelPointerSource: ""
+            function noteWheelPointer(target, area, x, y) {
+                if (!sideBySide || mouseSource.relativePointerActive)
+                    return
+                wheelPointerTarget = target
+                wheelPointerScene = area.mapToItem(null, x, y)
+                wheelPointerSource = "hover"
+            }
+            function leaveWheelPointer(target) {
+                if (!mouseSource.relativePointerActive && wheelPointerTarget === target)
+                    wheelPointerTarget = ""
+            }
+            onSideBySideChanged: {
+                wheelPointerTarget = ""
+                pdfNavigationTimer.restart()
+            }
 
+            Item {
+                id: editorWheelOverlay
+                visible: panes.sideBySide
+                x: codePane.x
+                y: codePane.y
+                width: codePane.width
+                height: codePane.height
+                z: 3
+            }
+            Item {
+                id: pdfWheelOverlay
+                visible: panes.sideBySide
+                x: pdfPane.x
+                y: pdfPane.y
+                width: pdfPane.width
+                height: pdfPane.height
+                z: 3
+            }
             MouseArea {
                 id: paneDivider
                 objectName: "paneDivider"
@@ -2843,16 +2878,39 @@ Page {
                             id: mouseSource
                             target: editor._editor
                             selectionArea: editorMouseSelection
+                            relativePointerEnabled: panes.sideBySide && page.visible && page.status === PageStatus.Active
+                                                    && page.started && editor.enabled && codePane.visible
+                                                    && pdfPane.visible && editorCodeWheel.enabled
+                                                    && pdfZoomWheel.enabled && !editorOnboarding.visible
+                                                    && !page.utilityPopupOpen
+                                                    && (!editorMouseSelection.clipboardMenu
+                                                        || !editorMouseSelection.clipboardMenu.opened)
+                            pointerFrame: page
+                            property bool preferQtPointer: false
+                            property double relativeDiagnosticLastTime: 0
                             property bool diagnosticTracking: false
+                            property bool wheelDiagnosticActive: false
+                            property string wheelDiagnosticState: ""
+                            property double wheelDiagnosticLastTime: 0
+                            property string waylandDiagnosticTarget: ""
+                            property double waylandDiagnosticLastTime: 0
                             function within(item, sceneX, sceneY) {
                                 var point = item.mapFromItem(null, sceneX, sceneY)
                                 return point.x >= 0 && point.y >= 0
                                         && point.x < item.width && point.y < item.height
                             }
+                            function pointerGeometry(item) {
+                                var point = item.mapFromItem(null, panes.wheelPointerScene.x,
+                                                             panes.wheelPointerScene.y)
+                                return Math.round(point.x) + "," + Math.round(point.y)
+                                        + "/" + Math.round(item.width) + "," + Math.round(item.height)
+                            }
                             onInputObserved: {
                                 var inPane = within(codePane, x, y)
-                                if (kind === "mouse-press" || kind === "mouse-double" || kind === "touch-begin")
+                                if (kind === "mouse-press" || kind === "mouse-double" || kind === "touch-begin") {
+                                    preferQtPointer = false
                                     diagnosticTracking = codePane.visible && inPane
+                                }
                                 if (!diagnosticTracking && !(codePane.visible && inPane))
                                     return
                                 var areaOrigin = editorMouseSelection.mapToItem(null, 0, 0)
@@ -2876,12 +2934,127 @@ Page {
                                     recordDiagnostic("dispatch selectionGrabbed=" + selectionGrabbed
                                                      + " grabberClass=" + grabberClass)
                             }
+                            function observePointer(x, y, source) {
+                                if (!panes.sideBySide || page.status !== PageStatus.Active
+                                        || editorOnboarding.visible || page.utilityPopupOpen
+                                        || (editorMouseSelection.clipboardMenu && editorMouseSelection.clipboardMenu.opened)) {
+                                    panes.wheelPointerTarget = ""
+                                    return
+                                }
+                                if (codePane.visible && editorCodeWheel.enabled && within(codePane, x, y))
+                                    panes.wheelPointerTarget = "editor"
+                                else if (pdfPane.visible && pdfZoomWheel.enabled && within(pdfPane, x, y))
+                                    panes.wheelPointerTarget = "pdf"
+                                else
+                                    panes.wheelPointerTarget = ""
+                                panes.wheelPointerScene = Qt.point(x, y)
+                                panes.wheelPointerSource = source
+                            }
+                            onPointerObserved: {
+                                preferQtPointer = true
+                                observePointer(x, y, "qt")
+                            }
+                            onRelativePointerActiveChanged: {
+                                recordDiagnostic("relative-pointer active=" + relativePointerActive)
+                                if (!relativePointerActive && panes.wheelPointerSource === "evdev") {
+                                    panes.wheelPointerTarget = ""
+                                    panes.wheelPointerSource = ""
+                                }
+                            }
+                            onRelativePointerStarted: {
+                                observePointer(x, y, "evdev")
+                            }
+                            onRelativePointerPositionChanged: {
+                                var previousTarget = panes.wheelPointerTarget
+                                observePointer(x, y, "evdev")
+                                var now = Date.now()
+                                if (previousTarget !== panes.wheelPointerTarget
+                                        && now - relativeDiagnosticLastTime >= 250) {
+                                    relativeDiagnosticLastTime = now
+                                    recordDiagnostic("relative-pointer target=" + panes.wheelPointerTarget)
+                                }
+                            }
+                            onWaylandPointerObserved: {
+                                if (relativePointerActive || preferQtPointer)
+                                    return
+                                observePointer(x, y, "wayland")
+                                var now = Date.now()
+                                var elapsed = now - waylandDiagnosticLastTime
+                                if (panes.sideBySide && page.status === PageStatus.Active && elapsed >= 250
+                                        && (waylandDiagnosticTarget !== panes.wheelPointerTarget || elapsed >= 5000)) {
+                                    waylandDiagnosticTarget = panes.wheelPointerTarget
+                                    waylandDiagnosticLastTime = now
+                                    recordDiagnostic("wayland-pointer scene=" + Math.round(x) + "," + Math.round(y)
+                                        + " pointerTarget=" + panes.wheelPointerTarget)
+                                }
+                            }
+                            onPointerLeftWindow: {
+                                preferQtPointer = false
+                                panes.wheelPointerTarget = ""
+                                panes.wheelPointerSource = ""
+                            }
+                            function processObservedWheel(x, y, cursorX, cursorY, angleDelta, pixelDelta, modifiers, source) {
+                                wheelDiagnosticActive = false
+                                if (!panes.sideBySide || page.status !== PageStatus.Active)
+                                    return
+                                if (panes.wheelPointerSource.length)
+                                    observePointer(panes.wheelPointerScene.x, panes.wheelPointerScene.y,
+                                                   panes.wheelPointerSource)
+                                if (!panes.wheelPointerTarget && !relativePointerActive)
+                                    observePointer(x, y, source === "evdev" ? "evdev" : "wheel")
+                                var editorHit = within(codePane, x, y)
+                                var pdfHit = within(pdfPane, x, y)
+                                var state = editorHit + "," + pdfHit + ","
+                                        + editorCodeWheel.containsMouse + ","
+                                        + pdfZoomWheel.containsMouse + "," + editor._editor.activeFocus
+                                        + "," + panes.wheelPointerTarget
+                                var now = Date.now()
+                                var elapsed = now - wheelDiagnosticLastTime
+                                if (elapsed >= 250 && (state !== wheelDiagnosticState || elapsed >= 5000)) {
+                                    wheelDiagnosticState = state
+                                    wheelDiagnosticLastTime = now
+                                    wheelDiagnosticActive = true
+                                    recordDiagnostic("wheel-window scene=" + Math.round(x) + "," + Math.round(y)
+                                        + " inputSource=" + source
+                                        + " cursor=" + Math.round(cursorX) + "," + Math.round(cursorY)
+                                        + " angleDelta=" + angleDelta + " pixelDelta=" + pixelDelta
+                                        + " editorHit=" + editorHit + " pdfHit=" + pdfHit
+                                        + " editorHover=" + editorCodeWheel.containsMouse
+                                        + " pdfHover=" + pdfZoomWheel.containsMouse
+                                        + " editorFocus=" + editor._editor.activeFocus
+                                        + " pointerTarget=" + panes.wheelPointerTarget
+                                        + " pointerSource=" + panes.wheelPointerSource
+                                        + " pointerScene=" + Math.round(panes.wheelPointerScene.x)
+                                        + "," + Math.round(panes.wheelPointerScene.y)
+                                        + " orientation=" + page.orientation + " rotation=" + page.rotation
+                                        + " pageSize=" + Math.round(page.width) + "," + Math.round(page.height)
+                                        + " editorPointerLocal/size=" + pointerGeometry(codePane)
+                                        + " pdfPointerLocal/size=" + pointerGeometry(pdfPane))
+                                }
+                                if (editorOnboarding.visible || page.utilityPopupOpen
+                                        || (editorMouseSelection.clipboardMenu && editorMouseSelection.clipboardMenu.opened))
+                                    return
+                                var target = panes.wheelPointerTarget === "editor" ? editorCodeWheel
+                                           : panes.wheelPointerTarget === "pdf" ? pdfZoomWheel : null
+                                if (target && target.processWheel(angleDelta, pixelDelta, modifiers))
+                                    acceptWheel()
+                                else if (!target && wheelDiagnosticActive)
+                                    recordDiagnostic("wheel-unrouted relativeActive=" + relativePointerActive)
+                            }
+                            onWheelObserved: processObservedWheel(x, y, cursorX, cursorY, angleDelta, pixelDelta, modifiers, "qt")
+                            onRawWheelObserved: {
+                                var position = panes.wheelPointerSource.length
+                                             ? panes.wheelPointerScene : Qt.point(cursorX, cursorY)
+                                processObservedWheel(position.x, position.y, cursorX, cursorY, angleDelta, 0, modifiers, "evdev")
+                            }
                         }
                         Connections {
                             target: page
                             onOrientationChanged: {
+                                mouseSource.stopRelativePointer()
                                 mouseSource.cancelContact()
                                 editorMouseSelection.resetGesture()
+                                panes.wheelPointerTarget = ""
                             }
                         }
                         MouseArea {
@@ -2912,9 +3085,10 @@ Page {
                                 gesture = ""
                             }
                             function positionAt(x, y) {
+                                var point = editorMouseSelection.mapToItem(editor._editor, x, y)
                                 return editor._editor.positionAt(
-                                            Math.max(0, Math.min(editor._editor.width - 1, x)),
-                                            Math.max(0, Math.min(editor._editor.height - 1, y)))
+                                            Math.max(0, Math.min(editor._editor.width - 1, point.x)),
+                                            Math.max(0, Math.min(editor._editor.height - 1, point.y)))
                             }
                             function openClipboard(x, y) {
                                 var point = mapToItem(editor, x, y)
@@ -3170,20 +3344,27 @@ Page {
                 }
                 VerticalScrollDecorator {}
                 WheelScroll {
+                    id: editorCodeWheel
                     objectName: "editorCodeWheel"
-                    parent: codePane
-                    flickable: page.wheelTarget === "pdf" && pdfPane.visible && pdfLoader.item
-                               ? pdfLoader.item.wheelFlickable : codePane
+                    parent: panes.sideBySide ? editorWheelOverlay : codePane
+                    flickable: codePane
                     controlWheelZoom: true
                     trackPointer: true
                     onPointerEntered: {
-                        page.wheelTarget = "editor"
                         page.zoomTarget = "editor"
                     }
+                    onPointerMoved: panes.noteWheelPointer("editor", editorCodeWheel, x, y)
+                    onPointerLeft: panes.leaveWheelPointer("editor")
+                    onEnabledChanged: if (!enabled) panes.leaveWheelPointer("editor")
+                    onVisibleChanged: if (!visible) panes.leaveWheelPointer("editor")
                     onZoomRequested: {
-                        page.zoomTarget = page.wheelTarget === "pdf" && pdfPane.visible && pdfLoader.item
-                                          ? "pdf" : "editor"
+                        page.zoomTarget = "editor"
                         page.adjustZoom(direction)
+                    }
+                    onWheelProcessed: {
+                        if (mouseSource.wheelDiagnosticActive)
+                            mouseSource.recordDiagnostic("wheel-handled target=editor delta=" + delta
+                                + " zoom=" + zoom + " before=" + before + " after=" + after)
                     }
                 }
                 ProgressBar {
@@ -3473,21 +3654,30 @@ Page {
                         }
                     }
                     WheelScroll {
+                        id: pdfZoomWheel
                         objectName: "pdfZoomWheel"
+                        parent: panes.sideBySide ? pdfWheelOverlay : pdfHover
                         anchors.fill: parent
                         z: 2
                         enabled: !!pdfLoader.item && !page.pythonResultVisible
-                        flickable: page.wheelTarget === "editor" ? codePane
-                                   : pdfLoader.item ? pdfLoader.item.wheelFlickable : null
+                        flickable: pdfLoader.item ? pdfLoader.item.wheelFlickable : null
                         controlWheelZoom: true
                         trackPointer: true
                         onPointerEntered: {
-                            page.wheelTarget = "pdf"
                             page.zoomTarget = "pdf"
                         }
+                        onPointerMoved: panes.noteWheelPointer("pdf", pdfZoomWheel, x, y)
+                        onPointerLeft: panes.leaveWheelPointer("pdf")
+                        onEnabledChanged: if (!enabled) panes.leaveWheelPointer("pdf")
+                        onVisibleChanged: if (!visible) panes.leaveWheelPointer("pdf")
                         onZoomRequested: {
-                            page.zoomTarget = page.wheelTarget
+                            page.zoomTarget = "pdf"
                             page.adjustZoom(direction)
+                        }
+                        onWheelProcessed: {
+                            if (mouseSource.wheelDiagnosticActive)
+                                mouseSource.recordDiagnostic("wheel-handled target=pdf delta=" + delta
+                                    + " zoom=" + zoom + " before=" + before + " after=" + after)
                         }
                     }
                 }

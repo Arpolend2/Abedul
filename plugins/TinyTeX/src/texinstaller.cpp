@@ -53,6 +53,58 @@ bool retryableMirrorDownloadError(const QString &error)
             || error == QStringLiteral("The CTAN selector returned a previously failed mirror.");
 }
 
+bool readCachedFile(const QString &path, int maximum, QByteArray *contents)
+{
+    const QFileInfo info(path);
+    QFile file(path);
+    if (!info.isFile() || info.isSymLink() || info.size() > maximum || !file.open(QIODevice::ReadOnly))
+        return false;
+    *contents = file.read(maximum + 1);
+    return file.error() == QFileDevice::NoError && !contents->isEmpty() && contents->size() <= maximum;
+}
+
+bool readCachedCatalog(const QString &directory, QByteArray *checksum, QByteArray *signature,
+                       QByteArray *catalog)
+{
+    const QFileInfo info(directory);
+    if (!info.isDir() || info.isSymLink())
+        return false;
+    const QDir cache(directory);
+    return readCachedFile(cache.filePath(QStringLiteral("texlive.tlpdb.sha512")), 1024, checksum)
+            && readCachedFile(cache.filePath(QStringLiteral("texlive.tlpdb.sha512.asc")), 16384, signature)
+            && readCachedFile(cache.filePath(QStringLiteral("texlive.tlpdb")), MaxCatalogBytes, catalog);
+}
+
+bool removeCatalogCache(const QString &directory)
+{
+    const QFileInfo info(directory);
+    if (!info.exists() && !info.isSymLink())
+        return true;
+    if (info.isSymLink() || !info.isDir())
+        return QFile::remove(directory);
+    return QDir(directory).removeRecursively();
+}
+
+void saveCatalogCache(const QString &directory, const QByteArray &checksum, const QByteArray &signature,
+                      const QByteArray &catalog)
+{
+    const QFileInfo info(directory);
+    const QDir cache(directory);
+    if ((info.exists() && (info.isSymLink() || !info.isDir())) || !QDir().mkpath(directory)
+            || !writePrivateFile(cache.filePath(QStringLiteral("texlive.tlpdb")), catalog)
+            || !writePrivateFile(cache.filePath(QStringLiteral("texlive.tlpdb.sha512.asc")), signature)
+            || !writePrivateFile(cache.filePath(QStringLiteral("texlive.tlpdb.sha512")), checksum)) {
+        qWarning("Could not save the verified TeX Live catalog");
+        removeCatalogCache(directory);
+    }
+}
+
+bool installationInterrupted(const QString &error)
+{
+    return error == QStringLiteral("The TeX package installation timed out or was cancelled.")
+            || error == QStringLiteral("The TeX Live download was cancelled.");
+}
+
 bool installedDistributionPackages(const QString &texRoot, QSet<QString> *installed, QString *error)
 {
     const QString path = QDir(texRoot).filePath(QStringLiteral("tlpkg/texlive.tlpdb"));
@@ -169,80 +221,120 @@ bool TexInstaller::install(QString *error)
                               static_cast<int>(qMin<qint64>(180000, remaining)));
     };
     const QString catalogName = QStringLiteral("TeX Live catalog");
-    emit status(QStringLiteral("resolving"), catalogName, QString(), 0, 0);
-    QByteArray checksum;
-    QByteArray signature;
-    QByteArray catalogBytes = m_verifiedCatalog;
     const QString checksumPath = QDir(temporary.path()).filePath(QStringLiteral("texlive.tlpdb.sha512"));
     const QString signaturePath = checksumPath + QStringLiteral(".asc");
     const QString keyring = QDir(m_texRoot).filePath(QStringLiteral("tlpkg/gpg/pubring.gpg"));
-    bool catalogVerified = !catalogBytes.isEmpty();
-    downloader.beginRetryGroup();
-    while (!catalogVerified) {
-        if (!download(QStringLiteral("tlpkg/texlive.tlpdb.sha512"), catalogName,
-                      QStringLiteral("tlpkg/texlive.tlpdb.sha512"), 1024, &checksum)
-                || !download(QStringLiteral("tlpkg/texlive.tlpdb.sha512.asc"), catalogName,
-                             QStringLiteral("tlpkg/texlive.tlpdb.sha512.asc"), 16384, &signature)
-                || !download(QStringLiteral("tlpkg/texlive.tlpdb"), catalogName,
-                             QStringLiteral("tlpkg/texlive.tlpdb"), MaxCatalogBytes, &catalogBytes)) {
-            if (error && retryableMirrorDownloadError(*error)
-                    && downloader.retryOnAnotherMirror())
-                continue;
-            return false;
+    const QString cacheDirectory = QDir(m_storage).filePath(QStringLiteral("catalog"));
+    bool catalogReused = false;
+    // The catalog is kept on disk and re-verified on every use; it is replaced only after an error.
+    const auto obtainCatalog = [&](bool allowReuse) {
+        emit status(QStringLiteral("resolving"), catalogName, QString(), 0, 0);
+        QByteArray checksum;
+        QByteArray signature;
+        QByteArray catalogBytes;
+        if (allowReuse) {
+            if (!m_verifiedCatalog.isEmpty()) {
+                catalogReused = true;
+                return true;
+            }
+            if (readCachedCatalog(cacheDirectory, &checksum, &signature, &catalogBytes)) {
+                QString cacheError;
+                if (writePrivateFile(checksumPath, checksum) && writePrivateFile(signaturePath, signature)
+                        && TexVerification::verifyCatalog(m_launcher, m_runtimeRoot, m_texRoot, m_verifier,
+                                                          keyring, signaturePath, checksumPath,
+                                                          catalogBytes, &cacheError)) {
+                    m_verifiedCatalog = catalogBytes;
+                    catalogReused = true;
+                    return true;
+                }
+                removeCatalogCache(cacheDirectory);
+            }
         }
-        emit status(QStringLiteral("resolving"), catalogName, currentDetail,
-                    static_cast<quint64>(catalogBytes.size()), currentTotal);
-        if (!writePrivateFile(checksumPath, checksum) || !writePrivateFile(signaturePath, signature))
-            return fail(error, QStringLiteral("Could not save the TeX Live catalog signature."));
-        if (TexVerification::verifyCatalog(m_launcher, m_runtimeRoot, m_texRoot, m_verifier, keyring,
-                                           signaturePath, checksumPath, catalogBytes, error)) {
-            catalogVerified = true;
-            break;
-        }
-        if (!error || !retryableCatalogVerificationError(*error)
-                || !downloader.retryOnAnotherMirror())
-            return false;
-    }
-    if (!catalogVerified)
-        return false;
-    m_verifiedCatalog = catalogBytes;
-    TexCatalog catalog;
-    if (!catalog.load(catalogBytes, error))
-        return false;
-    QList<TexCatalog::Package> packages;
-    if (!catalog.resolveFile(m_file, installed, &packages, error))
-        return false;
-    if (packages.isEmpty())
-        return fail(error, QStringLiteral("The package providing %1 is already installed.").arg(m_file));
-    if (packages.size() > MaxPackagesPerRun)
-        return fail(error, QStringLiteral("Too many TeX packages are required."));
-    if (!store.begin(error))
-        return false;
-    for (const TexCatalog::Package &package : packages) {
-        if (elapsed.elapsed() >= m_timeoutMs || isInterruptionRequested())
-            return fail(error, QStringLiteral("The TeX package installation timed out or was cancelled."));
-        const QString archivePath = QStringLiteral("archive/") + package.name + QStringLiteral(".tar.xz");
         downloader.beginRetryGroup();
         while (true) {
-            QByteArray archive;
-            if (!download(archivePath, package.name, archivePath, MaxArchiveBytes, &archive)) {
+            if (!download(QStringLiteral("tlpkg/texlive.tlpdb.sha512"), catalogName,
+                          QStringLiteral("tlpkg/texlive.tlpdb.sha512"), 1024, &checksum)
+                    || !download(QStringLiteral("tlpkg/texlive.tlpdb.sha512.asc"), catalogName,
+                                 QStringLiteral("tlpkg/texlive.tlpdb.sha512.asc"), 16384, &signature)
+                    || !download(QStringLiteral("tlpkg/texlive.tlpdb"), catalogName,
+                                 QStringLiteral("tlpkg/texlive.tlpdb"), MaxCatalogBytes, &catalogBytes)) {
                 if (error && retryableMirrorDownloadError(*error)
                         && downloader.retryOnAnotherMirror())
                     continue;
                 return false;
             }
-            if (!TexArchive::verify(archive, package, error)) {
-                if (downloader.retryOnAnotherMirror())
-                    continue;
+            emit status(QStringLiteral("resolving"), catalogName, currentDetail,
+                        static_cast<quint64>(catalogBytes.size()), currentTotal);
+            if (!writePrivateFile(checksumPath, checksum) || !writePrivateFile(signaturePath, signature))
+                return fail(error, QStringLiteral("Could not save the TeX Live catalog signature."));
+            if (TexVerification::verifyCatalog(m_launcher, m_runtimeRoot, m_texRoot, m_verifier, keyring,
+                                               signaturePath, checksumPath, catalogBytes, error))
+                break;
+            if (!error || !retryableCatalogVerificationError(*error)
+                    || !downloader.retryOnAnotherMirror())
                 return false;
-            }
-            currentDownloaded = static_cast<quint64>(archive.size());
-            emit status(QStringLiteral("installing"), package.name, archivePath,
-                        currentDownloaded, currentTotal);
-            if (!store.add(package, archive, error))
-                return false;
-            break;
         }
+        m_verifiedCatalog = catalogBytes;
+        catalogReused = false;
+        saveCatalogCache(cacheDirectory, checksum, signature, catalogBytes);
+        return true;
+    };
+    const auto installPackages = [&](TexStore &store) {
+        TexCatalog catalog;
+        if (!catalog.load(m_verifiedCatalog, error))
+            return false;
+        QList<TexCatalog::Package> packages;
+        if (!catalog.resolveFile(m_file, installed, &packages, error))
+            return false;
+        if (packages.isEmpty())
+            return fail(error, QStringLiteral("The package providing %1 is already installed.").arg(m_file));
+        if (packages.size() > MaxPackagesPerRun)
+            return fail(error, QStringLiteral("Too many TeX packages are required."));
+        if (!store.begin(error))
+            return false;
+        for (const TexCatalog::Package &package : packages) {
+            if (elapsed.elapsed() >= m_timeoutMs || isInterruptionRequested())
+                return fail(error, QStringLiteral("The TeX package installation timed out or was cancelled."));
+            const QString archivePath = QStringLiteral("archive/") + package.name + QStringLiteral(".tar.xz");
+            downloader.beginRetryGroup();
+            while (true) {
+                QByteArray archive;
+                if (!download(archivePath, package.name, archivePath, MaxArchiveBytes, &archive)) {
+                    if (error && retryableMirrorDownloadError(*error)
+                            && downloader.retryOnAnotherMirror())
+                        continue;
+                    return false;
+                }
+                if (!TexArchive::verify(archive, package, error)) {
+                    if (downloader.retryOnAnotherMirror())
+                        continue;
+                    return false;
+                }
+                currentDownloaded = static_cast<quint64>(archive.size());
+                emit status(QStringLiteral("installing"), package.name, archivePath,
+                            currentDownloaded, currentTotal);
+                if (!store.add(package, archive, error))
+                    return false;
+                break;
+            }
+        }
+        return store.commit(error);
+    };
+
+    if (!obtainCatalog(true))
+        return false;
+    if (installPackages(store))
+        return true;
+    if (!catalogReused || (error && installationInterrupted(*error)))
+        return false;
+    // A reused catalog may be outdated: refresh it once and retry with a clean transaction.
+    const QString originalError = error ? *error : QString();
+    const QByteArray previousCatalog = m_verifiedCatalog;
+    m_verifiedCatalog.clear();
+    if (!obtainCatalog(false)) {
+        m_verifiedCatalog = previousCatalog;
+        return fail(error, originalError);
     }
-    return store.commit(error);
+    TexStore retryStore(m_storage);
+    return retryStore.load(error) && installPackages(retryStore);
 }

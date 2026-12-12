@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.18)
-project(ru.abedul.abedul VERSION 2.1.1 LANGUAGES C CXX)
+project(ru.abedul.abedul VERSION 2.1.2 LANGUAGES C CXX)
 
 set(ABEDUL_PACKAGE_RELEASE "" CACHE STRING "RPM release, supplied by the package build")
 if(ABEDUL_PACKAGE_RELEASE AND NOT ABEDUL_PACKAGE_RELEASE MATCHES "^[0-9]+$")
@@ -12,6 +12,7 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(AURORA REQUIRED IMPORTED_TARGET auroraapp)
 pkg_check_modules(WEBVIEW REQUIRED IMPORTED_TARGET aurorawebview)
 pkg_check_modules(RUNTIME_MANAGER REQUIRED IMPORTED_TARGET runtime-manager-qt5)
+pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
 
 find_program(LRELEASE_EXECUTABLE NAMES lrelease NO_CMAKE_FIND_ROOT_PATH)
 if(NOT LRELEASE_EXECUTABLE)
@@ -149,6 +150,10 @@ add_executable(${PROJECT_NAME}
     src/pdfgeometry.h
     src/doubletapmonitor.cpp
     src/doubletapmonitor.h
+    src/waylandpointertracker.cpp
+    src/waylandpointertracker.h
+    src/relativepointertracker.cpp
+    src/relativepointertracker.h
     src/completionkeyfilter.cpp
     src/completionkeyfilter.h
     src/openrouterclient.cpp
@@ -196,7 +201,7 @@ add_executable(${PROJECT_NAME}
 )
 target_link_libraries(${PROJECT_NAME} PRIVATE
     Qt5::Core Qt5::DBus Qt5::Gui Qt5::Network Qt5::Qml Qt5::Quick
-    PkgConfig::AURORA PkgConfig::WEBVIEW PkgConfig::RUNTIME_MANAGER amberpdf ZLIB::ZLIB
+    PkgConfig::AURORA PkgConfig::WEBVIEW PkgConfig::RUNTIME_MANAGER PkgConfig::WAYLAND_CLIENT amberpdf ZLIB::ZLIB
     "${CMAKE_BINARY_DIR}/pdfium/lib/libpdfium.so"
 )
 target_include_directories(${PROJECT_NAME} PRIVATE
@@ -484,6 +489,8 @@ if(BUILD_TESTS)
         src/draftstore.cpp src/draftstore.h
         src/pdfgeometry.cpp src/pdfgeometry.h
         src/doubletapmonitor.cpp src/doubletapmonitor.h
+        src/waylandpointertracker.cpp src/waylandpointertracker.h
+        src/relativepointertracker.cpp src/relativepointertracker.h
         src/completionkeyfilter.cpp src/completionkeyfilter.h)
     target_sources(autologin_tests PRIVATE src/openrouterclient.cpp src/openrouterclient.h)
     target_sources(autologin_tests PRIVATE src/wolframalphaclient.cpp src/wolframalphaclient.h)
@@ -507,7 +514,7 @@ if(BUILD_TESTS)
         AUTO_LOGIN_QML_PATH="${CMAKE_CURRENT_SOURCE_DIR}/qml/pages/AutoLogin.qml"
         ABEDUL_TRANSLATION_DIR="${CMAKE_CURRENT_BINARY_DIR}/translations")
     target_link_libraries(autologin_tests PRIVATE
-        Qt5::Core Qt5::DBus Qt5::Gui Qt5::Network Qt5::Qml Qt5::Quick Qt5::Test amberpdf ZLIB::ZLIB
+        Qt5::Core Qt5::DBus Qt5::Gui Qt5::Network Qt5::Qml Qt5::Quick Qt5::Test amberpdf ZLIB::ZLIB PkgConfig::WAYLAND_CLIENT
         "${CMAKE_BINARY_DIR}/pdfium/lib/libpdfium.so")
     add_test(NAME autologin_tests COMMAND autologin_tests)
     add_executable(projectcollaboration_tests tests/projectcollaboration_tests.cpp

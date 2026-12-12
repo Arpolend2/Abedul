@@ -234,7 +234,8 @@ public:
     enum Mode {
         BadsigAndArchiveFallback,
         NetworkFailover,
-        Exhausted
+        Exhausted,
+        StaleCatalogUntilRefresh
     };
 
     InstallerResponses(const InstallerFixture &fixture, Mode mode)
@@ -246,6 +247,9 @@ public:
     {
         const QString path = url.path();
         if (url.host() == QStringLiteral("mirror.ctan.org")) {
+            if (m_mode == StaleCatalogUntilRefresh)
+                return FakeResponse{307, mirrorRedirect(url, m_mirrors.at(m_nextMirror++ % m_mirrors.size())),
+                                    QByteArray(), QNetworkReply::NoError};
             if (m_nextMirror >= m_mirrors.size())
                 return networkFailure();
             return FakeResponse{307, mirrorRedirect(url, m_mirrors.at(m_nextMirror++)),
@@ -265,8 +269,10 @@ public:
             return success(m_fixture.checksum);
         if (path.endsWith(QStringLiteral("/tlpkg/texlive.tlpdb.sha512.asc")))
             return success(m_fixture.signature);
-        if (path.endsWith(QStringLiteral("/tlpkg/texlive.tlpdb")))
+        if (path.endsWith(QStringLiteral("/tlpkg/texlive.tlpdb"))) {
+            m_catalogRequested = true;
             return success(m_fixture.catalog);
+        }
         if (path.contains(QStringLiteral("/archive/"))) {
             const QString package = QFileInfo(path).completeBaseName().remove(QStringLiteral(".tar"));
             const QByteArray archive = m_fixture.archives.value(package);
@@ -274,8 +280,9 @@ public:
                 return FakeResponse{404, QUrl(), QByteArray(), QNetworkReply::ContentNotFoundError};
             int &count = m_archiveRequests[url.host()];
             ++count;
-            if (m_mode == BadsigAndArchiveFallback
-                    && url.host() == QStringLiteral("mirror-b.example") && count == 1) {
+            if ((m_mode == BadsigAndArchiveFallback
+                    && url.host() == QStringLiteral("mirror-b.example") && count == 1)
+                    || (m_mode == StaleCatalogUntilRefresh && !m_catalogRequested)) {
                 QByteArray altered = archive;
                 altered[0] = static_cast<char>(altered.at(0) ^ 1);
                 return success(altered);
@@ -293,6 +300,7 @@ private:
                           QStringLiteral("mirror-c.example")};
     QHash<QString, int> m_archiveRequests;
     int m_nextMirror = 0;
+    bool m_catalogRequested = false;
 };
 
 bool verifySignatures(const InstallerFixture &fixture, QString *error)
@@ -350,6 +358,30 @@ bool hasPackageRequests(const QList<QUrl> &requests, const QString &package)
     }
     return false;
 }
+
+int fullCatalogRequests(const QList<QUrl> &requests)
+{
+    int count = 0;
+    for (const QUrl &url : requests) {
+        if (url.path().endsWith(QStringLiteral("/tlpkg/texlive.tlpdb")))
+            ++count;
+    }
+    return count;
+}
+
+bool copyCatalogCache(const QString &fromStorage, const QString &toStorage)
+{
+    const QDir from(QDir(fromStorage).filePath(QStringLiteral("catalog")));
+    const QDir to(QDir(toStorage).filePath(QStringLiteral("catalog")));
+    if (!QDir().mkpath(to.path()))
+        return false;
+    for (const QString &name : {QStringLiteral("texlive.tlpdb"), QStringLiteral("texlive.tlpdb.sha512"),
+                                QStringLiteral("texlive.tlpdb.sha512.asc")}) {
+        if (!QFile::copy(from.filePath(name), to.filePath(name)))
+            return false;
+    }
+    return true;
+}
 }
 
 class TexInstallerTests : public QObject
@@ -361,6 +393,7 @@ private slots:
     void retriesNetworkFailure();
     void stopsAfterMirrorAttemptsAreExhausted();
     void reusesVerifiedCatalogWithinRequest();
+    void reusesCatalogFromDiskUntilError();
 };
 
 void TexInstallerTests::retriesBadsigAndInstallsOnlyVerifiedArchive()
@@ -519,6 +552,73 @@ void TexInstallerTests::reusesVerifiedCatalogWithinRequest()
     QVERIFY2(store.load(&error), qPrintable(error));
     for (const TexCatalog::Package &package : fixture.packages)
         QVERIFY2(store.installed().contains(package.name), qPrintable(package.name));
+}
+
+void TexInstallerTests::reusesCatalogFromDiskUntilError()
+{
+    InstallerFixture fixture;
+    QString fixtureError;
+    if (!loadFixture(&fixture, &fixtureError))
+        QSKIP(qPrintable(fixtureError));
+    QTemporaryDir workspace;
+    QVERIFY(workspace.isValid());
+    QString texRoot;
+    QVERIFY(prepareTexRoot(fixture, workspace.path(), &texRoot));
+    QString error;
+    const auto install = [&](const QString &storageName, InstallerResponses::Mode mode, QList<QUrl> *requests) {
+        InstallerResponses scenario(fixture, mode);
+        FakeNetworkAccessManager network([&scenario](const QUrl &url) { return scenario.respond(url); });
+        TexInstaller installer(QStringLiteral("braket.sty"), QString(), texRoot,
+                               QDir(workspace.path()).filePath(storageName), fixture.verifier,
+                               QString(), 180000, &network, nullptr);
+        const bool ok = installer.install(&error);
+        *requests = network.requests();
+        return ok;
+    };
+    const QString first = QDir(workspace.path()).filePath(QStringLiteral("first"));
+    QList<QUrl> requests;
+    QVERIFY2(install(QStringLiteral("first"), InstallerResponses::NetworkFailover, &requests), qPrintable(error));
+    QCOMPARE(fullCatalogRequests(requests), 1);
+    QFile cached(QDir(first).filePath(QStringLiteral("catalog/texlive.tlpdb")));
+    QVERIFY(cached.open(QIODevice::ReadOnly));
+    QCOMPARE(cached.readAll(), fixture.catalog);
+    cached.close();
+
+    const QString reused = QDir(workspace.path()).filePath(QStringLiteral("reused"));
+    QVERIFY(copyCatalogCache(first, reused));
+    QVERIFY2(install(QStringLiteral("reused"), InstallerResponses::NetworkFailover, &requests), qPrintable(error));
+    QCOMPARE(fullCatalogRequests(requests), 0);
+    QVERIFY(hasPackageRequests(requests, fixture.packages.first().name));
+
+    const QString stale = QDir(workspace.path()).filePath(QStringLiteral("stale"));
+    QVERIFY(copyCatalogCache(first, stale));
+    QVERIFY2(install(QStringLiteral("stale"), InstallerResponses::StaleCatalogUntilRefresh, &requests),
+             qPrintable(error));
+    QCOMPARE(fullCatalogRequests(requests), 1);
+    int refreshed = -1;
+    for (int i = 0; i < requests.size() && refreshed < 0; ++i) {
+        if (requests.at(i).path().endsWith(QStringLiteral("/tlpkg/texlive.tlpdb")))
+            refreshed = i;
+    }
+    QVERIFY(refreshed > 0);
+    QVERIFY(hasPackageRequests(requests.mid(0, refreshed), fixture.packages.first().name));
+    QVERIFY(hasPackageRequests(requests.mid(refreshed), fixture.packages.first().name));
+    TexStore store(stale);
+    QVERIFY2(store.load(&error), qPrintable(error));
+    for (const TexCatalog::Package &package : fixture.packages)
+        QVERIFY2(store.installed().contains(package.name), qPrintable(package.name));
+
+    const QString corrupt = QDir(workspace.path()).filePath(QStringLiteral("corrupt"));
+    QVERIFY(copyCatalogCache(first, corrupt));
+    QFile damaged(QDir(corrupt).filePath(QStringLiteral("catalog/texlive.tlpdb")));
+    QVERIFY(damaged.open(QIODevice::ReadWrite));
+    QVERIFY(damaged.seek(10));
+    QVERIFY(damaged.write("#") == 1);
+    damaged.close();
+    QVERIFY2(install(QStringLiteral("corrupt"), InstallerResponses::NetworkFailover, &requests), qPrintable(error));
+    QCOMPARE(fullCatalogRequests(requests), 1);
+    QVERIFY(damaged.open(QIODevice::ReadOnly));
+    QCOMPARE(damaged.readAll(), fixture.catalog);
 }
 
 QTEST_GUILESS_MAIN(TexInstallerTests)

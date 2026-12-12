@@ -1,7 +1,7 @@
 Name:       ru.abedul.tinytex
 Summary:    Offline TeX service for Abedul
 Version:     0.1.0
-Release:    16
+Release:    17
 Group:      Qt/Qt
 License:    GPL-3.0-only AND GPL-3.0-or-later AND LicenseRef-TeXLive AND LicenseRef-CMSuper
 Source0:    %{name}-%{version}.tar.bz2

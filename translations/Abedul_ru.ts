@@ -1361,15 +1361,9 @@
     <message><source>Source repository</source><translation>Репозиторий исходного кода</translation></message>
     <message><source>Could not open the link.</source><translation>Не удалось открыть ссылку.</translation></message>
     <message><source>What's new in this version</source><translation>Что нового в этой версии</translation></message>
-    <message><source>- Onboarding for new users;
-- Download plugins from GitHub through settings;
-- Draggable divider between the editor and PDF;
-- Fixed text selection with a mouse and finger; it now works like on a PC;
-- Download progress for TinyTeX and Typst dependencies during the first compilation;</source><translation>- обучение для новых пользователей;
-- загрузка плагинов из настроек из GitHub;
-- перетаскиваемый разделитель редактора и PDF;
-- исправлено выделение текста мышью и пальцем, теперь работает как на ПК;
-- отображение прогресса загрузки зависимостей TinyTeX и Typst при первой компиляции;</translation></message>
+    <message><source>- Fixed scrolling in two-pane mode;
+- The TeX Live catalog (about 21 MB) is no longer downloaded on every compilation;</source><translation>- исправлена прокрутка в двухпанельном режиме;
+- каталог TeX Live (около 21 МБ) больше не скачивается при каждой компиляции;</translation></message>
     <message><source>References and third-party components</source><translation>Использованные материалы и сторонние компоненты</translation></message>
     <message><source>This list also includes components of the separately installed TinyTeX, Typst and Python plugins. License notices are included with the corresponding components.</source><translation>В список также включены компоненты отдельно устанавливаемых плагинов TinyTeX, Typst и Python. Лицензионные уведомления поставляются вместе с соответствующими компонентами.</translation></message>
     <message><source>References and third-party components:</source><translation>Использованные материалы и сторонние компоненты:</translation></message>

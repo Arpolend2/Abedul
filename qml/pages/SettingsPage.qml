@@ -741,7 +741,7 @@ Page {
                 textFormat: Text.PlainText
                 font.pixelSize: Theme.fontSizeExtraSmall
                 color: Theme.secondaryColor
-                text: qsTr("- Onboarding for new users;\n- Download plugins from GitHub through settings;\n- Draggable divider between the editor and PDF;\n- Fixed text selection with a mouse and finger; it now works like on a PC;\n- Download progress for TinyTeX and Typst dependencies during the first compilation;")
+                text: qsTr("- Fixed scrolling in two-pane mode;\n- The TeX Live catalog (about 21 MB) is no longer downloaded on every compilation;")
             }
             SectionHeader {
                 objectName: "aboutReferencesHeading"

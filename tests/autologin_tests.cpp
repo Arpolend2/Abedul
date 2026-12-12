@@ -37,6 +37,7 @@
 #include "latexhighlighter.h"
 #include "pdfgeometry.h"
 #include "doubletapmonitor.h"
+#include "relativepointertracker.h"
 #include "completionkeyfilter.h"
 #include "openrouterclient.h"
 #include "wolframalphaclient.h"
@@ -890,6 +891,9 @@ private slots:
     void updatesEditorAfterFileOperations();
     void editorPersistsDraft();
     void editorRedoShortcut();
+    void relativePointerGainFollowsCompositorAcceleration();
+    void relativeWheelPrefersHighResolution();
+    void editorAndPdfWheelAfterEditing_data();
     void editorAndPdfWheelAfterEditing();
     void completesLatexCommands();
     void completesPythonInLocalEditor();
@@ -1025,6 +1029,7 @@ void AutoLoginTests::editorMouseSelectionAndContextMenu()
         ~DiagnosticDataGuard() {
             if (!path.isEmpty()) {
                 QFile::remove(QDir(path).filePath(QStringLiteral("editor-input-diagnostic.log")));
+                QFile::remove(QDir(path).filePath(QStringLiteral("editor-input-diagnostic.log.1")));
                 QDir().rmdir(path);
             }
             QCoreApplication::setOrganizationName(oldOrg);
@@ -1292,6 +1297,19 @@ ApplicationWindow {
     QVERIFY(!monitor->property("pressed").toBool());
     QVERIFY(page->property("backNavigation").toBool());
     QVERIFY(page->property("forwardNavigation").toBool());
+    QQuickItem *selectionItem = qobject_cast<QQuickItem *>(monitor);
+    QVERIFY(selectionItem);
+    const QPointF textPoint(75, 15);
+    QPointF selectionPoint = input->mapToItem(selectionItem, textPoint);
+    QVariant originalPosition;
+    QVERIFY(QMetaObject::invokeMethod(monitor, "positionAt", Q_RETURN_ARG(QVariant, originalPosition),
+                                      Q_ARG(QVariant, selectionPoint.x()), Q_ARG(QVariant, selectionPoint.y())));
+    selectionItem->setX(selectionItem->x() + 35);
+    selectionPoint = input->mapToItem(selectionItem, textPoint);
+    QVariant shiftedPosition;
+    QVERIFY(QMetaObject::invokeMethod(monitor, "positionAt", Q_RETURN_ARG(QVariant, shiftedPosition),
+                                      Q_ARG(QVariant, selectionPoint.x()), Q_ARG(QVariant, selectionPoint.y())));
+    QCOMPARE(shiftedPosition, originalPosition);
     QFile log(QDir(diagnosticData.path).filePath(QStringLiteral("editor-input-diagnostic.log")));
     QVERIFY(log.open(QIODevice::ReadOnly));
     const QByteArray records = log.readAll();
@@ -1310,6 +1328,9 @@ ApplicationWindow {
     QVERIFY(log.open(QIODevice::ReadOnly));
     QVERIFY(log.size() <= 64 * 1024);
     QVERIFY(log.readAll().contains("last-record"));
+    QFile previousLog(log.fileName() + QStringLiteral(".1"));
+    QVERIFY(previousLog.open(QIODevice::ReadOnly));
+    QVERIFY(previousLog.size() <= 64 * 1024);
 }
 
 void AutoLoginTests::editorDirectionalGestureFollowsPageRotation()
@@ -2671,8 +2692,56 @@ void AutoLoginTests::editorRedoShortcut()
     QCOMPARE(input->property("text").toString(), QStringLiteral("abcd"));
 }
 
+void AutoLoginTests::relativePointerGainFollowsCompositorAcceleration()
+{
+    RelativePointerGain gain;
+    QCOMPARE(gain.gain(1.0), qreal(1));
+    for (int i = 0; i < 20; ++i) {
+        gain.addSample(0.3, 10, 10);
+        gain.addSample(4.5, 10, 25);
+    }
+    QCOMPARE(qRound(gain.gain(0.3) * 100), 100);
+    QCOMPARE(qRound(gain.gain(4.5) * 100), 250);
+    const qreal between = gain.gain(1.2);
+    QVERIFY(between > 1.0 && between < 2.5);
+    QCOMPARE(qRound(gain.gain(0.01) * 100), 100);
+    QCOMPARE(qRound(gain.gain(100) * 100), 250);
+    RelativePointerGain restored;
+    restored.fromVariant(gain.toVariant());
+    QCOMPARE(restored.gain(4.5), gain.gain(4.5));
+    QCOMPARE(restored.gain(1.2), between);
+}
+
+void AutoLoginTests::editorAndPdfWheelAfterEditing_data()
+{
+    QTest::addColumn<int>("sceneRotation");
+    QTest::newRow("unrotated") << 0;
+    QTest::newRow("landscape") << 90;
+    QTest::newRow("inverted-landscape") << 270;
+    QTest::newRow("upside-down") << 180;
+}
+
+void AutoLoginTests::relativeWheelPrefersHighResolution()
+{
+    RelativeWheelDelta wheel;
+    wheel.add(0x08, -1);
+    QCOMPARE(wheel.take(), -120);
+    QCOMPARE(wheel.take(), 0);
+    wheel.add(0x08, 1);
+    wheel.add(0x0b, 120);
+    QCOMPARE(wheel.take(), 120);
+    wheel.add(0x08, 1);
+    wheel.add(0x0b, 15);
+    wheel.add(0x0b, 15);
+    QCOMPARE(wheel.take(), 30);
+    wheel.add(0x08, -2);
+    wheel.add(0x00, 50);
+    QCOMPARE(wheel.take(), -240);
+}
+
 void AutoLoginTests::editorAndPdfWheelAfterEditing()
 {
+    QFETCH(int, sceneRotation);
     QTemporaryDir directory;
     DraftStore drafts(directory.path());
     FakePdfClient client;
@@ -2702,7 +2771,8 @@ void AutoLoginTests::editorAndPdfWheelAfterEditing()
     QVERIFY(container);
     QQuickRenderControl renderControl;
     QQuickWindow window(&renderControl);
-    window.resize(1000, 600);
+    window.resize(sceneRotation % 180 ? 600 : 1000, sceneRotation % 180 ? 1000 : 600);
+    window.contentItem()->setSize(window.size());
     QScopedPointer<QObject> page(component.beginCreate(engine.rootContext()));
     QVERIFY2(page, qPrintable(component.errorString()));
     page->setProperty("__stack_container", QVariant::fromValue(qobject_cast<QQuickItem *>(container.data())));
@@ -2716,9 +2786,10 @@ void AutoLoginTests::editorAndPdfWheelAfterEditing()
     page->setProperty("initialized", true);
     QQuickItem *pane = page->findChild<QQuickItem *>(QStringLiteral("editorCodePane"));
     QQuickItem *pdfPane = page->findChild<QQuickItem *>(QStringLiteral("editorPdfPane"));
+    QObject *panes = page->findChild<QObject *>(QStringLiteral("editorPanes"));
     QObject *editor = page->findChild<QObject *>(QStringLiteral("draftEditor"));
     QObject *loader = page->findChild<QObject *>(QStringLiteral("pdfLoader"));
-    QVERIFY(pane && pdfPane && editor && loader);
+    QVERIFY(pane && pdfPane && panes && editor && loader);
     editor->setProperty("text", QStringLiteral("Editor line\n").repeated(100));
     client.setPdfPath(pdfPath);
     QObject *pdf = loader->property("item").value<QObject *>();
@@ -2728,8 +2799,18 @@ void AutoLoginTests::editorAndPdfWheelAfterEditing()
     QVERIFY(pdfFlick);
     QQuickItem *input = qobject_cast<QQuickItem *>(editor->property("_editor").value<QObject *>());
     QVERIFY(input);
+    MouseSelectionMonitor *mouseSource = editor->findChild<MouseSelectionMonitor *>();
+    QVERIFY(mouseSource);
+    auto sendQtWheel = [&window](const QPointF &point, int delta, Qt::KeyboardModifiers modifiers) {
+        QWheelEvent wheel(point, point, QPoint(), QPoint(0, delta), delta, Qt::Vertical,
+                          Qt::NoButton, modifiers, Qt::NoScrollPhase, Qt::MouseEventSynthesizedByApplication);
+        QCoreApplication::sendEvent(&window, &wheel);
+    };
     window.show();
     window.requestActivate();
+    pageItem->setRotation(sceneRotation);
+    renderControl.polishItems();
+    QCOMPARE(qRound(pageItem->rotation()), sceneRotation);
     input->forceActiveFocus();
     QTRY_VERIFY(input->hasActiveFocus());
     input->setProperty("cursorPosition", 0);
@@ -2744,32 +2825,158 @@ void AutoLoginTests::editorAndPdfWheelAfterEditing()
         renderControl.polishItems();
         pane->setProperty("contentY", 0);
         pdf->setProperty("contentY", 0);
+        const QPointF anchorScene = pane->mapToScene(QPointF(pane->width() / 2, pane->height() / 2));
+        for (QQuickItem *targetPane : {pane, pdfPane}) {
+            const QString expected = targetPane == pane ? QStringLiteral("editor") : QStringLiteral("pdf");
+            for (qreal xFraction : {0.05, 0.5, 0.95}) {
+                for (qreal yFraction : {0.05, 0.5, 0.95}) {
+                    const QPointF point = targetPane->mapToScene(
+                                QPointF(targetPane->width() * xFraction, targetPane->height() * yFraction));
+                    mouseSource->pointerObserved(point.x(), point.y());
+                    QCOMPARE(panes->property("wheelPointerTarget").toString(), expected);
+                    mouseSource->relativePointerStarted(anchorScene.x(), anchorScene.y());
+                    mouseSource->relativePointerPositionChanged(point.x(), point.y());
+                    QCOMPARE(panes->property("wheelPointerTarget").toString(), expected);
+                }
+            }
+        }
         const QPointF editorPoint = pane->mapToScene(QPointF(pane->width() / 2, pane->height() / 2));
         const QPointF pdfPoint = pdfPane->mapToScene(QPointF(pdfPane->width() / 2, pdfPane->height() / 2));
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, editorPoint.toPoint());
+        QTRY_VERIFY(input->hasActiveFocus());
         QTest::mouseMove(&window, editorPoint.toPoint());
-        QTRY_COMPARE(page->property("wheelTarget").toString(), QStringLiteral("editor"));
-        QWheelEvent editorWheel(editorPoint, -120, Qt::NoButton, Qt::NoModifier);
-        QCoreApplication::sendEvent(&window, &editorWheel);
+        QTRY_COMPARE(page->property("zoomTarget").toString(), QStringLiteral("editor"));
+        QTRY_COMPARE(panes->property("wheelPointerTarget").toString(), QStringLiteral("editor"));
+        sendQtWheel(editorPoint, -120, Qt::NoModifier);
         QVERIFY(pane->property("contentY").toReal() > 0);
         const qreal editorY = pane->property("contentY").toReal();
         QTest::mouseMove(&window, pdfPoint.toPoint());
-        QTRY_COMPARE(page->property("wheelTarget").toString(), QStringLiteral("pdf"));
-        QWheelEvent pdfWheel(editorPoint, -120, Qt::NoButton, Qt::NoModifier);
-        QCoreApplication::sendEvent(&window, &pdfWheel);
+        QTRY_COMPARE(page->property("zoomTarget").toString(), QStringLiteral("pdf"));
+        QTRY_COMPARE(panes->property("wheelPointerTarget").toString(), QStringLiteral("pdf"));
+        sendQtWheel(editorPoint, -120, Qt::NoModifier);
         QTRY_VERIFY(pdf->property("contentY").toReal() > 0);
         QCOMPARE(pane->property("contentY").toReal(), editorY);
         QVERIFY(input->hasActiveFocus());
         const qreal pdfZoom = pdf->property("zoom").toReal();
-        QWheelEvent pdfZoomWheel(pdfPoint, 120, Qt::NoButton, Qt::ControlModifier);
-        QCoreApplication::sendEvent(&window, &pdfZoomWheel);
+        sendQtWheel(editorPoint, 120, Qt::ControlModifier);
         QVERIFY(pdf->property("zoom").toReal() > pdfZoom);
         const qreal pdfY = pdf->property("contentY").toReal();
         QTest::mouseMove(&window, editorPoint.toPoint());
-        QTRY_COMPARE(page->property("wheelTarget").toString(), QStringLiteral("editor"));
-        QWheelEvent editorWheelAgain(pdfPoint, -120, Qt::NoButton, Qt::NoModifier);
-        QCoreApplication::sendEvent(&window, &editorWheelAgain);
+        QTRY_COMPARE(page->property("zoomTarget").toString(), QStringLiteral("editor"));
+        QTRY_COMPARE(panes->property("wheelPointerTarget").toString(), QStringLiteral("editor"));
+        sendQtWheel(pdfPoint, -120, Qt::NoModifier);
         QVERIFY(pane->property("contentY").toReal() > editorY);
         QCOMPARE(pdf->property("contentY").toReal(), pdfY);
+
+        QTest::mouseMove(&window, pdfPoint.toPoint());
+        QTRY_COMPARE(panes->property("wheelPointerTarget").toString(), QStringLiteral("pdf"));
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, pdfPoint.toPoint());
+        QSignalSpy pointerMoves(mouseSource, SIGNAL(pointerObserved(qreal,qreal)));
+        QMouseEvent moveToEditor(QEvent::MouseMove, editorPoint, Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(&window, &moveToEditor);
+        QCOMPARE(pointerMoves.count(), 1);
+        QTest::mouseMove(&window, pdfPoint.toPoint());
+        QTRY_COMPARE(panes->property("wheelPointerTarget").toString(), QStringLiteral("pdf"));
+        mouseSource->pointerObserved(editorPoint.x(), editorPoint.y());
+        QCOMPARE(panes->property("wheelPointerTarget").toString(), QStringLiteral("editor"));
+        mouseSource->waylandPointerObserved(pdfPoint.x(), pdfPoint.y());
+        QCOMPARE(panes->property("wheelPointerTarget").toString(), QStringLiteral("editor"));
+        mouseSource->setProperty("preferQtPointer", false);
+        mouseSource->waylandPointerObserved(pdfPoint.x(), pdfPoint.y());
+        QCOMPARE(panes->property("wheelPointerTarget").toString(), QStringLiteral("pdf"));
+        QCOMPARE(panes->property("wheelPointerSource").toString(), QStringLiteral("wayland"));
+        const qreal pdfBeforeWaylandWheel = pdf->property("contentY").toReal();
+        const qreal editorBeforeWaylandWheel = pane->property("contentY").toReal();
+        sendQtWheel(editorPoint, -120, Qt::NoModifier);
+        QVERIFY(pdf->property("contentY").toReal() > pdfBeforeWaylandWheel);
+        QCOMPARE(pane->property("contentY").toReal(), editorBeforeWaylandWheel);
+        mouseSource->relativePointerStarted(editorPoint.x(), editorPoint.y());
+        QCOMPARE(panes->property("wheelPointerTarget").toString(), QStringLiteral("editor"));
+        QCOMPARE(panes->property("wheelPointerSource").toString(), QStringLiteral("evdev"));
+        mouseSource->relativePointerPositionChanged(pdfPoint.x(), pdfPoint.y());
+        QCOMPARE(panes->property("wheelPointerTarget").toString(), QStringLiteral("pdf"));
+        QCOMPARE(panes->property("wheelPointerSource").toString(), QStringLiteral("evdev"));
+        const qreal pdfBeforeRelativeWheel = pdf->property("contentY").toReal();
+        sendQtWheel(editorPoint, -120, Qt::NoModifier);
+        QVERIFY(pdf->property("contentY").toReal() > pdfBeforeRelativeWheel);
+        QCOMPARE(pane->property("contentY").toReal(), editorBeforeWaylandWheel);
+        mouseSource->pointerObserved(editorPoint.x(), editorPoint.y());
+        QCOMPARE(panes->property("wheelPointerTarget").toString(), QStringLiteral("editor"));
+        QCOMPARE(panes->property("wheelPointerSource").toString(), QStringLiteral("qt"));
+        const qreal editorBeforeMove = pane->property("contentY").toReal();
+        const qreal pdfBeforeMove = pdf->property("contentY").toReal();
+        sendQtWheel(pdfPoint, -120, Qt::NoModifier);
+        QVERIFY(pane->property("contentY").toReal() > editorBeforeMove);
+        QCOMPARE(pdf->property("contentY").toReal(), pdfBeforeMove);
+
+        mouseSource->pointerObserved(pdfPoint.x(), pdfPoint.y());
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, editorPoint.toPoint());
+        mouseSource->pointerObserved(editorPoint.x(), editorPoint.y());
+        const qreal editorAfterClick = pane->property("contentY").toReal();
+        const qreal pdfAfterClick = pdf->property("contentY").toReal();
+        sendQtWheel(pdfPoint, -120, Qt::NoModifier);
+        QVERIFY(pane->property("contentY").toReal() > editorAfterClick);
+        QCOMPARE(pdf->property("contentY").toReal(), pdfAfterClick);
+
+        mouseSource->setRelativePointerEnabled(true);
+        QTRY_VERIFY(window.isActive());
+        mouseSource->stopRelativePointer();
+        QMouseEvent rawAnchor(QEvent::MouseMove, editorPoint, Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(&window, &rawAnchor);
+        const qreal editorBeforeRaw = pane->property("contentY").toReal();
+        mouseSource->processRawWheel(QStringLiteral("test-mouse"), -120);
+        QVERIFY(pane->property("contentY").toReal() > editorBeforeRaw);
+        QCOMPARE(pdf->property("contentY").toReal(), pdfAfterClick);
+
+        QEvent pointerLeave(QEvent::Leave);
+        QCoreApplication::sendEvent(&window, &pointerLeave);
+        const QPointF rawDisplacement = pageItem->mapFromScene(pdfPoint) - pageItem->mapFromScene(editorPoint);
+        mouseSource->processRelativeMotion(QStringLiteral("test-mouse"),
+                                          qRound(rawDisplacement.x()), qRound(rawDisplacement.y()), 1000000);
+        QTRY_VERIFY(mouseSource->relativePointerActive());
+        QCOMPARE(panes->property("wheelPointerTarget").toString(), QStringLiteral("pdf"));
+        const qreal editorBeforeRawPdf = pane->property("contentY").toReal();
+        mouseSource->processRawWheel(QStringLiteral("test-mouse"), -30);
+        QVERIFY(pdf->property("contentY").toReal() > pdfAfterClick);
+        QCOMPARE(pane->property("contentY").toReal(), editorBeforeRawPdf);
+        const QPointF restoredPoint = pane->mapToScene(QPointF(pane->width() / 2 + 5, pane->height() / 2));
+        QMouseEvent restoredQtMove(QEvent::MouseMove, restoredPoint, Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(&window, &restoredQtMove);
+        QVERIFY(!mouseSource->relativePointerActive());
+        const qreal pdfAfterRaw = pdf->property("contentY").toReal();
+        mouseSource->processRawWheel(QStringLiteral("test-mouse"), -120);
+        QVERIFY(pane->property("contentY").toReal() > editorBeforeRawPdf);
+        QCOMPARE(pdf->property("contentY").toReal(), pdfAfterRaw);
+
+        mouseSource->pointerLeftWindow();
+        pane->setProperty("contentY", 0);
+        sendQtWheel(editorPoint, -120, Qt::NoModifier);
+        QCOMPARE(panes->property("wheelPointerTarget").toString(), QStringLiteral("editor"));
+        QCOMPARE(panes->property("wheelPointerSource").toString(), QStringLiteral("wheel"));
+        QVERIFY(pane->property("contentY").toReal() > 0);
+
+        const qreal originalSplit = panes->property("splitFraction").toReal();
+        for (qreal newSplit : {0.25, 0.75}) {
+            const bool shrinkingPdf = (newSplit < 0.5) == pdfOnLeft;
+            QQuickItem *shrinkingPane = shrinkingPdf ? pdfPane : pane;
+            const QPointF resizingPoint = shrinkingPane->mapToScene(
+                        QPointF(shrinkingPane->width() * (newSplit < 0.5 ? 0.9 : 0.1),
+                                shrinkingPane->height() / 2));
+            mouseSource->pointerObserved(resizingPoint.x(), resizingPoint.y());
+            QCOMPARE(panes->property("wheelPointerTarget").toString(),
+                     shrinkingPdf ? QStringLiteral("pdf") : QStringLiteral("editor"));
+            panes->setProperty("splitFraction", newSplit);
+            renderControl.polishItems();
+            pane->setProperty("contentY", 0);
+            pdf->setProperty("contentY", 0);
+            mouseSource->processRawWheel(QStringLiteral("test-mouse"), -120);
+            QCOMPARE(panes->property("wheelPointerTarget").toString(),
+                     shrinkingPdf ? QStringLiteral("editor") : QStringLiteral("pdf"));
+            QVERIFY((shrinkingPdf ? pane : pdf)->property("contentY").toReal() > 0);
+            QCOMPARE((shrinkingPdf ? pdf : pane)->property("contentY").toReal(), qreal(0));
+            panes->setProperty("splitFraction", originalSplit);
+            renderControl.polishItems();
+        }
     }
 }
 
