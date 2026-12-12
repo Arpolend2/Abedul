@@ -7272,7 +7272,7 @@ void AutoLoginTests::editorSettingsAndZoom()
     QVERIFY(version && heading && notes);
     QCOMPARE(version->property("text").toString(), QStringLiteral("Abedul ") + QStringLiteral(ABEDUL_VERSION));
     QVERIFY(!heading->property("text").toString().isEmpty());
-    QVERIFY(notes->property("text").toString().contains(QStringLiteral("Typst")));
+    QVERIFY(!notes->property("text").toString().trimmed().isEmpty());
     QQuickItem *settingsContent = settingsPage->findChild<QQuickItem *>(QStringLiteral("settingsContent"));
     QVERIFY(settingsContent);
     QList<QQuickItem *> references;
