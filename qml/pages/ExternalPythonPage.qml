@@ -178,11 +178,7 @@ Page {
                 text: qsTr("Open a TeX document in a project first. No new project will be created.")
             }
 
-            Label {
-                width: parent.width
-                wrapMode: Text.Wrap
-                color: Theme.errorColor
-                visible: page.externalError.length > 0
+            ErrorNotice {
                 text: page.externalError
             }
 

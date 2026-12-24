@@ -97,13 +97,8 @@ Page {
                 page.prepareFreshLogin()
             }
         }
-        Label {
-            x: Theme.horizontalPageMargin
-            width: parent.width - 2 * x
-            wrapMode: Text.Wrap
-            color: Theme.errorColor
+        ErrorNotice {
             text: page.message.length ? page.message : overleafClient.error
-            visible: text.length > 0
         }
     }
     Timer {

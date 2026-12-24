@@ -77,12 +77,7 @@ Page {
                     : page.mode === "comments" ? qsTr("Select a thread to reply. New comments and document positions are not supported here; the server may not provide comments.")
                     : qsTr("Refresh to see new messages. Messages are not updated live.")
             }
-            Label {
-                x: Theme.horizontalPageMargin
-                width: parent.width - 2 * x
-                wrapMode: Text.Wrap
-                color: Theme.errorColor
-                visible: collaborationClient.error.length > 0
+            ErrorNotice {
                 text: collaborationClient.error
             }
             Label {

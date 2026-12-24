@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.18)
-project(ru.abedul.typst VERSION 0.1.0 LANGUAGES CXX)
+project(ru.abedul.typst VERSION 2.1.3 LANGUAGES CXX)
 
+set(ABEDUL_PACKAGE_VERSION "${PROJECT_VERSION}" CACHE STRING "Installed package version")
 set(CMAKE_CXX_STANDARD 11)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -50,6 +51,7 @@ find_package(Qt5 REQUIRED COMPONENTS Gui Quick)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(AURORA REQUIRED IMPORTED_TARGET auroraapp)
 add_executable(${PROJECT_NAME} src/main.cpp)
+target_compile_definitions(${PROJECT_NAME} PRIVATE ABEDUL_TYPST_VERSION="${ABEDUL_PACKAGE_VERSION}")
 target_link_libraries(${PROJECT_NAME} PRIVATE typst-service Qt5::Gui Qt5::Quick
     PkgConfig::AURORA)
 
@@ -81,6 +83,7 @@ endforeach()
 
 install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION bin)
 install(TARGETS ru.abedul.typst-launcher RUNTIME DESTINATION "libexec/${PROJECT_NAME}")
+install(FILES qml/icons/typst-background.png DESTINATION "share/${PROJECT_NAME}/qml/icons")
 install(PROGRAMS "${TYPST_ROOT}/typst" DESTINATION "libexec/${PROJECT_NAME}/runtime")
 install(FILES "${TYPST_ROOT}/LICENSE" "${TYPST_ROOT}/NOTICE" "${TYPST_ROOT}/README.md"
     DESTINATION "share/${PROJECT_NAME}/runtime")

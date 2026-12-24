@@ -89,7 +89,7 @@ ApplicationWindow {
             SilicaFlickable {
                 objectName: "infoScroll"
                 anchors.fill: parent
-                contentHeight: content.height + Theme.paddingLarge
+                contentHeight: content.y + content.height + Theme.paddingLarge
                 PullDownMenu {
                     MenuItem {
                         objectName: "clearCacheMenuItem"
@@ -99,19 +99,54 @@ ApplicationWindow {
                     }
                 }
                 VerticalScrollDecorator {}
+                ShaderEffect {
+                    id: backgroundLogo
+                    objectName: "backgroundLogo"
+                    width: Math.min(page.width, page.height) / 2
+                    height: width
+                    x: -width * 0.16
+                    y: -height * 0.16
+                    property variant source: logoImage
+                    fragmentShader: "varying highp vec2 qt_TexCoord0;\n"
+                                  + "uniform sampler2D source;\n"
+                                  + "uniform lowp float qt_Opacity;\n"
+                                  + "void main() {\n"
+                                  + "    highp float distanceToCorner = (qt_TexCoord0.x + qt_TexCoord0.y) * 0.5;\n"
+                                  + "    lowp float fade = mix(1.0, 0.65, smoothstep(0.0, 1.0, distanceToCorner));\n"
+                                  + "    gl_FragColor = texture2D(source, qt_TexCoord0) * (0.45 * fade * qt_Opacity);\n"
+                                  + "}\n"
+                    Image {
+                        id: logoImage
+                        objectName: "backgroundLogoImage"
+                        anchors.fill: parent
+                        source: "icons/tinytex-background.png"
+                        fillMode: Image.PreserveAspectFit
+                        visible: false
+                    }
+                }
+                Text {
+                    id: headerLine
+                    objectName: "headerLine"
+                    visible: false
+                    text: "M"
+                    font.pixelSize: Theme.fontSizeLarge
+                    font.family: Theme.fontFamilyHeading
+                }
+                PageHeader {
+                    id: infoHeader
+                    objectName: "infoHeader"
+                    wrapMode: Text.Wrap
+                    title: page.isRussian() ? "Офлайн компиляция LaTeX проектов в Abedul" : "Offline compilation of LaTeX projects in Abedul"
+                }
                 Column {
                     id: content
                     objectName: "infoContent"
                     width: parent.width
+                    y: Math.max(Math.max(4 * headerLine.implicitHeight,
+                                         backgroundLogo.y + backgroundLogo.height + Theme.paddingLarge,
+                                         infoHeader.y + infoHeader.height + Theme.paddingLarge) / 1.8,
+                                infoHeader.y + infoHeader.height + Theme.paddingLarge)
                     spacing: Theme.paddingLarge
-                    PageHeader { title: page.isRussian() ? "Плагин TinyTeX" : "TinyTeX Plugin" }
-                    Label {
-                        objectName: "description"
-                        x: Theme.horizontalPageMargin
-                        width: parent.width - 2 * x
-                        wrapMode: Text.Wrap
-                        text: page.isRussian() ? "Офлайн-компиляция LaTeX-проектов в Abedul." : "Offline compilation of LaTeX projects in Abedul."
-                    }
                     SectionHeader { text: page.isRussian() ? "О плагине" : "About the plugin" }
                     Label {
                         objectName: "details"
@@ -119,8 +154,9 @@ ApplicationWindow {
                         width: parent.width - 2 * x
                         wrapMode: Text.Wrap
                         color: Theme.secondaryColor
-                        text: page.isRussian() ? "Движок: pdfLaTeX\nДистрибутив: TinyTeX-1, TeX Live 2026\nВерсия плагина: 0.1.0"
-                                               : "Engine: pdfLaTeX\nDistribution: TinyTeX-1, TeX Live 2026\nPlugin version: 0.1.0"
+                        text: (page.isRussian() ? "Движок: pdfLaTeX\nДистрибутив: TinyTeX-1, TeX Live 2026\nВерсия плагина: "
+                                                : "Engine: pdfLaTeX\nDistribution: TinyTeX-1, TeX Live 2026\nPlugin version: ")
+                              + Qt.application.version
                     }
                     Label {
                         objectName: "instructions"

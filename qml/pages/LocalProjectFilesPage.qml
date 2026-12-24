@@ -474,20 +474,10 @@ Page {
                        ? page.directory.substring(page.directory.lastIndexOf("/") + 1)
                        : qsTr("Project files")
             }
-            Label {
-                x: Theme.horizontalPageMargin
-                width: parent.width - 2 * x
-                wrapMode: Text.Wrap
-                color: Theme.errorColor
+            ErrorNotice {
                 text: page.externalError.length ? page.externalError : localProjects.error
-                visible: text.length > 0
             }
-            Label {
-                x: Theme.horizontalPageMargin
-                width: parent.width - 2 * x
-                visible: localProjectClient.sourceError.length > 0
-                wrapMode: Text.Wrap
-                color: Theme.errorColor
+            ErrorNotice {
                 text: localProjectClient.sourceError
             }
         }

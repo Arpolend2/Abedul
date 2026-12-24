@@ -37,6 +37,26 @@ CoverBackground {
     }
 
     OpenCachedPdf { id: externalPdf }
+    property bool coverArchiveRequested: false
+
+    ErrorNotice {
+        coverAction: true
+        text: cover.navigationError
+    }
+    ErrorNotice {
+        coverAction: true
+        text: externalPdf.error
+    }
+    ErrorNotice {
+        coverAction: true
+        text: cover.coverArchiveRequested ? overleafClient.archiveError : ""
+    }
+    Connections {
+        target: overleafClient
+        ignoreUnknownSignals: true
+        onArchiveBusyChanged: if (!overleafClient.archiveBusy && !overleafClient.archiveError.length)
+                                  cover.coverArchiveRequested = false
+    }
 
     Component.onCompleted: {
         if (overleafClient.userId === undefined || overleafClient.userId.length)
@@ -236,8 +256,10 @@ CoverBackground {
         CoverAction {
             objectName: "coverDownloadZip"
             iconSource: "image://theme/icon-splus-downloads"
-            onTriggered: if (!overleafClient.archiveBusy)
+            onTriggered: if (!overleafClient.archiveBusy) {
+                             cover.coverArchiveRequested = true
                              overleafClient.downloadProjectArchive(cover.editorPage.projectId)
+                         }
         }
     }
     CoverActionList {
@@ -252,8 +274,10 @@ CoverBackground {
         CoverAction {
             objectName: "coverDownloadZipWithoutPdf"
             iconSource: "image://theme/icon-splus-downloads"
-            onTriggered: if (!overleafClient.archiveBusy)
+            onTriggered: if (!overleafClient.archiveBusy) {
+                             cover.coverArchiveRequested = true
                              overleafClient.downloadProjectArchive(cover.editorPage.projectId)
+                         }
         }
     }
     CoverActionList {

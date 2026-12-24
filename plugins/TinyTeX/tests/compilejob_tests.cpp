@@ -23,6 +23,7 @@ private slots:
     void timeoutKillsEngine();
     void outputIsBounded();
     void identifiesMissingPackageFile();
+    void identifiesMissingType1Font();
     void syncOutput();
     void realTex();
     void realTexDisablesShellEscape();
@@ -253,6 +254,32 @@ void CompileJobTests::identifiesMissingPackageFile()
         QVERIFY(spy.count() || spy.wait(5000));
         QVERIFY(!spy.takeFirst().at(0).toBool());
         QCOMPARE(job.missingPackageFile(), scenario.second);
+    }
+}
+
+void CompileJobTests::identifiesMissingType1Font()
+{
+    const QList<QPair<QByteArray, QString>> scenarios{
+        {QByteArrayLiteral("printf '!pdfTeX error: pdflatex (file sfrm1000.pfb): cannot open Type 1 font file for reading\\n'; exit 1\n"),
+         QStringLiteral("sfrm1000.pfb")},
+        {QByteArrayLiteral("printf '!pdfTeX error: pdflatex (file isflb8.pfb): cannot open Type 1 font file for reading\\n'; exit 1\n"),
+         QStringLiteral("isflb8.pfb")},
+        {QByteArrayLiteral("printf '!pdfTeX error: pdflatex (file ../secret.pfb): cannot open Type 1 font file\\n'; exit 1\n"),
+         QString()},
+        {QByteArrayLiteral("printf '!pdfTeX error: pdflatex (file cmr10.pfb): other error\\n'; exit 1\n"),
+         QString()},
+        {QByteArrayLiteral("printf 'ordinary message: sfrm1000.pfb missing\\n'; exit 1\n"),
+         QString()}
+    };
+    for (const auto &scenario : scenarios) {
+        const QString engine = fakeEngine(scenario.first);
+        QVERIFY(!engine.isEmpty());
+        CompileJob job;
+        QSignalSpy spy(&job, &CompileJob::finished);
+        job.start(engine, QStringLiteral("main.tex"), {{QStringLiteral("main.tex"), QByteArray()}});
+        QVERIFY(spy.count() || spy.wait(5000));
+        QVERIFY(!spy.takeFirst().at(0).toBool());
+        QCOMPARE(job.missingType1Font(), scenario.second);
     }
 }
 

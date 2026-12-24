@@ -1,5 +1,4 @@
 import QtQuick 2.0
-import QtGraphicalEffects 1.0
 import Sailfish.Silica 1.0
 import Aurora.Controls 1.0
 import Abedul 1.0
@@ -469,13 +468,8 @@ Page {
                 wrapMode: Text.Wrap
                 text: qsTr("Press Ctrl+W in a LaTeX equation to send it to WolframAlpha.")
             }
-            Label {
+            ErrorNotice {
                 objectName: "wolframAlphaSettingError"
-                x: Theme.horizontalPageMargin
-                width: parent.width - 2 * x
-                visible: page.wolframLinkError.length > 0 || wolframAlphaClient.error.length > 0
-                wrapMode: Text.Wrap
-                color: Theme.errorColor
                 text: page.wolframLinkError.length > 0 ? page.wolframLinkError : wolframAlphaClient.error
             }
             SectionHeader { text: qsTr("Sci-Hub") }
@@ -497,12 +491,7 @@ Page {
                     }
                 }
             }
-            Label {
-                x: Theme.horizontalPageMargin
-                width: parent.width - 2 * x
-                visible: page.sciHubSettingError.length > 0
-                wrapMode: Text.Wrap
-                color: Theme.errorColor
+            ErrorNotice {
                 text: page.sciHubSettingError
             }
             SectionHeader { text: qsTr("AI assistant") }
@@ -556,12 +545,14 @@ Page {
             Label {
                 x: Theme.horizontalPageMargin
                 width: parent.width - 2 * x
-                visible: page.aiSettingError.length > 0
-                         || (aiClient.aiEnabled && (aiClient.busy || aiClient.error.length > 0))
+                visible: aiClient.aiEnabled && aiClient.busy
                 wrapMode: Text.Wrap
-                color: page.aiSettingError.length || aiClient.error.length ? Theme.errorColor : Theme.secondaryColor
+                color: Theme.secondaryColor
+                text: qsTr("Waiting for OpenRouter…")
+            }
+            ErrorNotice {
                 text: page.aiSettingError.length ? page.aiSettingError
-                      : aiClient.error.length ? aiClient.error : qsTr("Waiting for OpenRouter…")
+                      : aiClient.aiEnabled ? aiClient.error : ""
             }
             SectionHeader { text: qsTr("Plugins") }
             Grid {
@@ -583,28 +574,14 @@ Page {
                         width: pluginOptions.width / pluginOptions.columns
                         spacing: Theme.paddingSmall
                         Image {
-                            id: pluginIcon
                             objectName: "pluginIcon-" + modelData.id
                             anchors.horizontalCenter: parent.horizontalCenter
-                            width: Theme.iconSizeLarge
-                            height: width
+                            width: Math.min(Theme.dp(320), Math.max(0, parent.width - 2 * Theme.horizontalPageMargin))
+                            height: Theme.dp(96)
                             source: modelData.icon
                             fillMode: Image.PreserveAspectFit
-                            layer.enabled: true
-                            layer.effect: OpacityMask {
-                                maskSource: Rectangle {
-                                    objectName: "pluginMask-" + modelData.id
-                                    width: pluginIcon.width
-                                    height: pluginIcon.height
-                                    radius: width * 0.22
-                                    antialiasing: true
-                                }
-                            }
-                        }
-                        Label {
-                            width: parent.width
-                            horizontalAlignment: Text.AlignHCenter
-                            text: modelData.title
+                            Accessible.role: Accessible.Graphic
+                            Accessible.name: modelData.title
                         }
                         Label {
                             x: Theme.horizontalPageMargin
@@ -633,13 +610,17 @@ Page {
                 objectName: "pluginDownloadStatus"
                 x: Theme.horizontalPageMargin
                 width: parent.width - 2 * x
-                visible: page.installer && (page.installer.status.length || page.installer.error.length || page.pluginOpenStatus.length)
+                visible: page.installer && (page.installer.status.length || page.pluginOpenStatus.length)
                 wrapMode: Text.Wrap
-                color: page.installer && page.installer.error.length ? Theme.errorColor : Theme.secondaryColor
-                text: !page.installer ? "" : page.installer.error.length ? page.installer.error
+                color: Theme.secondaryColor
+                text: !page.installer ? ""
                       : page.pluginOpenStatus.length ? page.pluginOpenStatus
                       : page.installer.status + (page.installer.busy && page.installer.total > 0
                         ? " " + page.installer.received + " / " + page.installer.total + " B" : "")
+            }
+            ErrorNotice {
+                objectName: "pluginDownloadError"
+                text: page.installer ? page.installer.error : ""
             }
             ProgressBar {
                 objectName: "pluginDownloadProgress"
@@ -741,7 +722,7 @@ Page {
                 textFormat: Text.PlainText
                 font.pixelSize: Theme.fontSizeExtraSmall
                 color: Theme.secondaryColor
-                text: qsTr("- Fixed scrolling in two-pane mode;\n- The TeX Live catalog (about 21 MB) is no longer downloaded on every compilation;")
+                text: qsTr("- fixed the caret position;\n- reduced the TinyTeX plugin package size;\n- slightly updated the design;\n- added error notifications")
             }
             SectionHeader {
                 objectName: "aboutReferencesHeading"
@@ -789,12 +770,7 @@ Page {
                     }
                 }
             }
-            Label {
-                x: Theme.horizontalPageMargin
-                width: parent.width - 2 * x
-                visible: page.aboutLinkError.length > 0
-                wrapMode: Text.Wrap
-                color: Theme.errorColor
+            ErrorNotice {
                 text: page.aboutLinkError
             }
             Label {

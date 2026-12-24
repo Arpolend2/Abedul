@@ -218,6 +218,15 @@ QString CompileJob::missingPackageFile() const
     return missing;
 }
 
+QString CompileJob::missingType1Font() const
+{
+    static const QRegularExpression errorPattern(QStringLiteral(
+        "(?:^|\\n)!pdfTeX error: [^\\r\\n]{1,256} \\(file "
+        "([A-Za-z0-9][A-Za-z0-9_.+-]{0,127}\\.pfb)\\): cannot open Type 1 font"));
+    const QRegularExpressionMatch match = errorPattern.match(QString::fromUtf8(m_diagnosticTail));
+    return match.hasMatch() ? match.captured(1) : QString();
+}
+
 QString CompileJob::logText() const
 {
     const QByteArray suffix = QByteArrayLiteral("\n[log truncated]");

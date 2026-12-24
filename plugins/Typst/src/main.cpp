@@ -21,6 +21,7 @@ int main(int argc, char **argv)
     QScopedPointer<QGuiApplication> application(Aurora::Application::application(argc, argv));
     application->setOrganizationName(QStringLiteral("ru.abedul"));
     application->setApplicationName(QStringLiteral("typst"));
+    application->setApplicationVersion(QStringLiteral(ABEDUL_TYPST_VERSION));
     application->setQuitOnLastWindowClosed(false);
     const bool serviceMode = application->arguments().contains(QStringLiteral("--service"));
     qDBusRegisterMetaType<QMap<QString, QByteArray>>();

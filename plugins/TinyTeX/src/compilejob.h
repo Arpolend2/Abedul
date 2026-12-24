@@ -22,6 +22,7 @@ public:
                        const QString &texmfHome = QString(), const QString &texmfHomeRoot = QString(),
                        bool sync = false);
     QString missingPackageFile() const;
+    QString missingType1Font() const;
     QByteArray syncData() const;
     QString syncSourceDirectory() const;
     QString syncError() const;

@@ -47,7 +47,7 @@ ApplicationWindow {
                     SilicaFlickable {
                         objectName: "cacheDialogScroll"
                         anchors.fill: parent
-                        contentHeight: dialogColumn.height + Theme.paddingLarge
+                        contentHeight: dialogColumn.implicitHeight + Theme.paddingLarge
                         VerticalScrollDecorator {}
                         Column {
                             id: dialogColumn
@@ -90,7 +90,7 @@ ApplicationWindow {
             SilicaFlickable {
                 objectName: "infoScroll"
                 anchors.fill: parent
-                contentHeight: content.height + Theme.paddingLarge
+                contentHeight: content.y + content.height + Theme.paddingLarge
                 PullDownMenu {
                     MenuItem {
                         objectName: "clearCacheMenuItem"
@@ -100,19 +100,55 @@ ApplicationWindow {
                     }
                 }
                 VerticalScrollDecorator {}
+                ShaderEffect {
+                    id: backgroundLogo
+                    objectName: "backgroundLogo"
+                    width: Math.min(page.width, page.height) / 2
+                    height: logoImage.implicitWidth > 0 ? width * logoImage.implicitHeight / logoImage.implicitWidth : 0
+                    x: -width * 0.16
+                    y: -height * 0.16
+                    property variant source: logoImage
+                    fragmentShader: "varying highp vec2 qt_TexCoord0;\n"
+                                  + "uniform sampler2D source;\n"
+                                  + "uniform lowp float qt_Opacity;\n"
+                                  + "void main() {\n"
+                                  + "    highp float distanceToCorner = (qt_TexCoord0.x + qt_TexCoord0.y) * 0.5;\n"
+                                  + "    lowp float fade = mix(1.0, 0.65, smoothstep(0.0, 1.0, distanceToCorner));\n"
+                                  + "    gl_FragColor = texture2D(source, qt_TexCoord0) * (0.45 * fade * qt_Opacity);\n"
+                                  + "}\n"
+                    Image {
+                        id: logoImage
+                        objectName: "backgroundLogoImage"
+                        anchors.fill: parent
+                        source: "icons/typst-background.png"
+                        fillMode: Image.PreserveAspectFit
+                        visible: false
+                    }
+                }
+                Text {
+                    id: headerLine
+                    objectName: "headerLine"
+                    visible: false
+                    text: "M"
+                    font.pixelSize: Theme.fontSizeLarge
+                    font.family: Theme.fontFamilyHeading
+                }
+                PageHeader {
+                    id: infoHeader
+                    objectName: "infoHeader"
+                    wrapMode: Text.Wrap
+                    title: page.isRussian() ? "Офлайн компиляция Typst в PDF для Abedul"
+                                            : "Offline Typst-to-PDF compilation for Abedul"
+                }
                 Column {
                     id: content
                     objectName: "infoContent"
                     width: parent.width
+                    y: Math.max(Math.max(4 * headerLine.implicitHeight,
+                                         backgroundLogo.y + backgroundLogo.height + Theme.paddingLarge,
+                                         infoHeader.y + infoHeader.height + Theme.paddingLarge) / 1.8,
+                                infoHeader.y + infoHeader.height + Theme.paddingLarge)
                     spacing: Theme.paddingLarge
-                    PageHeader { title: page.isRussian() ? "Плагин Typst" : "Typst Plugin" }
-                    Label {
-                        objectName: "description"
-                        x: Theme.horizontalPageMargin
-                        width: parent.width - 2 * x
-                        wrapMode: Text.Wrap
-                        text: page.isRussian() ? "Офлайн-компиляция Typst в PDF для Abedul." : "Offline Typst to PDF compilation for Abedul."
-                    }
                     SectionHeader { text: page.isRussian() ? "О плагине" : "About the plugin" }
                     Label {
                         objectName: "status"
@@ -122,6 +158,14 @@ ApplicationWindow {
                         text: runtimeReady ? (page.isRussian() ? "Typst " + runtimeVersion + " готов к работе." : "Typst " + runtimeVersion + " is ready.")
                                            : (page.isRussian() ? "Компилятор недоступен: " : "Compiler unavailable: ") + runtimeReason
                         color: runtimeReady ? Theme.highlightColor : Theme.errorColor
+                    }
+                    Label {
+                        objectName: "pluginVersion"
+                        x: Theme.horizontalPageMargin
+                        width: parent.width - 2 * x
+                        wrapMode: Text.Wrap
+                        color: Theme.secondaryColor
+                        text: (page.isRussian() ? "Версия плагина: " : "Plugin version: ") + Qt.application.version
                     }
                     Label {
                         objectName: "instructions"

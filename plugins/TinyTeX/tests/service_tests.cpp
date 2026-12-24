@@ -78,6 +78,7 @@ private slots:
     void compileWithSync();
     void rejectsUnauthenticatedCallers();
     void rejectsConcurrentRequests();
+    void selectsCmSuperOnlyForKnownFonts();
     void cacheSizeReader();
     void clearsCache();
     void opensWindow();
@@ -372,6 +373,34 @@ void ServiceTests::rejectsConcurrentRequests()
     const QDBusMessage finished = waitForReply(first);
     QCOMPARE(finished.signature(), QStringLiteral("bayss"));
     QVERIFY(finished.arguments().at(0).toBool());
+}
+
+void ServiceTests::selectsCmSuperOnlyForKnownFonts()
+{
+    QFile existing(engine);
+    QVERIFY(existing.open(QIODevice::ReadOnly));
+    const QByteArray original = existing.readAll();
+    existing.close();
+    QVERIFY(writeFile(QDir(texRoot).filePath(QStringLiteral("texmf-abedul-fonts/cm-super-fonts.list")),
+                      "sfrm1000.pfb\n"));
+    QVERIFY(writeFile(engine, "#!/bin/sh\n"
+                      "printf '!pdfTeX error: pdflatex (file sfrm1000.pfb): cannot open Type 1 font file for reading\\n'\n"
+                      "exit 1\n", true));
+    QDBusPendingCallWatcher knownWatcher(client.asyncCall(compileMessage()));
+    const QDBusMessage known = waitForReply(knownWatcher);
+    QVERIFY(writeFile(engine, "#!/bin/sh\n"
+                      "printf '!pdfTeX error: pdflatex (file other.pfb): cannot open Type 1 font file for reading\\n'\n"
+                      "exit 1\n", true));
+    QDBusPendingCallWatcher otherWatcher(client.asyncCall(compileMessage()));
+    const QDBusMessage other = waitForReply(otherWatcher);
+    QVERIFY(writeFile(engine, original, true));
+
+    QCOMPARE(known.signature(), QStringLiteral("bayss"));
+    QVERIFY(!known.arguments().at(0).toBool());
+    QVERIFY(known.arguments().at(3).toString().contains(QStringLiteral("signature verifier")));
+    QCOMPARE(other.signature(), QStringLiteral("bayss"));
+    QVERIFY(!other.arguments().at(0).toBool());
+    QVERIFY(other.arguments().at(3).toString().contains(QStringLiteral("exit code 1")));
 }
 
 void ServiceTests::realTexThroughDbus()

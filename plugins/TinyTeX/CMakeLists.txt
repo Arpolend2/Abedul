@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.18)
-project(ru.abedul.tinytex VERSION 0.1.0 LANGUAGES C CXX)
+project(ru.abedul.tinytex VERSION 2.1.3 LANGUAGES C CXX)
 
+set(ABEDUL_PACKAGE_VERSION "${PROJECT_VERSION}" CACHE STRING "Installed package version")
 set(CMAKE_CXX_STANDARD 11)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -43,6 +44,7 @@ add_executable(${PROJECT_NAME}
     src/texstore.cpp src/texstore.h
     src/cachecontroller.cpp src/cachecontroller.h
     src/texinstaller.cpp src/texinstaller.h)
+target_compile_definitions(${PROJECT_NAME} PRIVATE ABEDUL_TINYTEX_VERSION="${ABEDUL_PACKAGE_VERSION}")
 target_link_libraries(${PROJECT_NAME} PRIVATE
     Qt5::Core Qt5::Gui Qt5::DBus Qt5::Quick Qt5::Network PkgConfig::AURORA
     "${LZMA_STATIC_LIBRARY}" Threads::Threads ZLIB::ZLIB)
@@ -245,6 +247,16 @@ foreach(encoding t1 t2a t2b t2c ts1 x2)
     string(APPEND CM_SUPER_COMBINED_MAP "\n${CM_SUPER_MAP}")
 endforeach()
 file(WRITE "${CM_SUPER_PDF_MAP}" "${CM_SUPER_COMBINED_MAP}")
+file(GLOB CM_SUPER_TYPE1_FONTS "${CM_SUPER_DIRECTORY}/fonts/type1/public/cm-super/*.pfb")
+if(NOT CM_SUPER_TYPE1_FONTS)
+    message(FATAL_ERROR "The CM-Super archive contains no Type 1 fonts.")
+endif()
+set(CM_SUPER_FONT_LIST "")
+foreach(font IN LISTS CM_SUPER_TYPE1_FONTS)
+    get_filename_component(font_name "${font}" NAME)
+    string(APPEND CM_SUPER_FONT_LIST "${font_name}\n")
+endforeach()
+file(WRITE "${CMAKE_BINARY_DIR}/cm-super-fonts.list" "${CM_SUPER_FONT_LIST}")
 
 add_executable(ru.abedul.tinytex-launcher src/sandboxlauncher.cpp)
 target_compile_definitions(ru.abedul.tinytex-launcher PRIVATE ABEDUL_AURORA_OUTER_SANDBOX)
@@ -258,6 +270,7 @@ install(PROGRAMS "${TINYTEX_ENGINE_SOURCE}"
         DESTINATION "${TINYTEX_RUNTIME_INSTALL_DIR}" RENAME pdflatex)
 install(FILES ru.abedul.tinytex.desktop DESTINATION share/applications)
 install(FILES qml/TinyTeX.qml DESTINATION "share/${PROJECT_NAME}/qml")
+install(FILES qml/icons/tinytex-background.png DESTINATION "share/${PROJECT_NAME}/qml/icons")
 install(FILES package/tinytex/manifest.json DESTINATION share/common/ru.abedul/tinytex)
 install(FILES LICENSE README.md DESTINATION "share/${PROJECT_NAME}")
 install(DIRECTORY "${TINYTEX_DIRECTORY}/.TinyTeX/" DESTINATION "share/${PROJECT_NAME}/tinytex"
@@ -265,9 +278,14 @@ install(DIRECTORY "${TINYTEX_DIRECTORY}/.TinyTeX/" DESTINATION "share/${PROJECT_
         DIRECTORY_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE
                             WORLD_READ WORLD_EXECUTE
         PATTERN "bin" EXCLUDE
-        PATTERN "installer" EXCLUDE)
-install(DIRECTORY "${CM_SUPER_DIRECTORY}/" DESTINATION "share/${PROJECT_NAME}/tinytex/texmf-abedul-fonts"
-        FILE_PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ)
+        PATTERN "installer" EXCLUDE
+        REGEX "/texmf-var/web2c/(luatex|luahbtex|xetex)(/|$)" EXCLUDE)
+install(FILES "${CM_SUPER_PDF_MAP}"
+        DESTINATION "share/${PROJECT_NAME}/tinytex/texmf-abedul-fonts/fonts/map/pdftex/updmap")
+install(DIRECTORY "${CM_SUPER_DIRECTORY}/fonts/enc/dvips/cm-super/"
+        DESTINATION "share/${PROJECT_NAME}/tinytex/texmf-abedul-fonts/fonts/enc/dvips/cm-super")
+install(FILES "${CMAKE_BINARY_DIR}/cm-super-fonts.list"
+        DESTINATION "share/${PROJECT_NAME}/tinytex/texmf-abedul-fonts")
 install(DIRECTORY "${CM_SUPER_DOC_DIRECTORY}/doc/fonts/cm-super/"
         DESTINATION "share/${PROJECT_NAME}/tinytex/texmf-abedul-fonts/doc/fonts/cm-super"
         FILE_PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ)

@@ -18,6 +18,7 @@ public:
     // A catalog already verified earlier in the same compile request; skips its download.
     void setVerifiedCatalog(const QByteArray &catalog);
     QByteArray verifiedCatalog() const;
+    static QString cmSuperRequest();
 
 signals:
     void status(const QString &state, const QString &package, const QString &detail,

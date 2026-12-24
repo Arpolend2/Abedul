@@ -17,6 +17,11 @@
 namespace {
 const int MaxCatalogBytes = 32 * 1024 * 1024;
 const int MaxArchiveBytes = 32 * 1024 * 1024;
+const int MaxCmSuperArchiveBytes = 80 * 1024 * 1024;
+const qint64 CmSuperArchiveSize = 64562404;
+const char CmSuperSha512[] =
+        "45638ebf4ef2ffb7c4b74669ea089a9f8d3ab4b98e555b3f9b2e9bd9732b48fd"
+        "ba61dc91188e2c8962b8bfa3caaab31c10d1ccd3e0aa9e26197b148e59576f8f";
 const int MaxPackagesPerRun = 64;
 const char Repository[] = "https://mirror.ctan.org/systems/texlive/tlnet/";
 
@@ -168,6 +173,11 @@ QByteArray TexInstaller::verifiedCatalog() const
     return m_verifiedCatalog;
 }
 
+QString TexInstaller::cmSuperRequest()
+{
+    return QStringLiteral("cm-super");
+}
+
 void TexInstaller::run()
 {
     m_succeeded = install(&m_error);
@@ -220,6 +230,33 @@ bool TexInstaller::install(QString *error)
         return downloader.get(QUrl(QString::fromLatin1(Repository) + path), limit, bytes, error,
                               static_cast<int>(qMin<qint64>(180000, remaining)));
     };
+    if (m_file == cmSuperRequest()) {
+        if (store.installed().contains(cmSuperRequest()))
+            return fail(error, QStringLiteral("The CM-Super fonts are already installed."));
+        TexCatalog::Package package;
+        package.name = cmSuperRequest();
+        package.archiveSize = CmSuperArchiveSize;
+        package.archiveSha512 = QByteArray(CmSuperSha512);
+        const QString path = QStringLiteral("archive/cm-super.tar.xz");
+        downloader.beginRetryGroup();
+        QByteArray archive;
+        while (true) {
+            if (!download(path, package.name, path, MaxCmSuperArchiveBytes, &archive)) {
+                if (error && retryableMirrorDownloadError(*error) && downloader.retryOnAnotherMirror())
+                    continue;
+                return false;
+            }
+            if (!TexArchive::verify(archive, package, error)) {
+                if (downloader.retryOnAnotherMirror())
+                    continue;
+                return false;
+            }
+            break;
+        }
+        emit status(QStringLiteral("installing"), package.name, path,
+                    static_cast<quint64>(archive.size()), currentTotal);
+        return store.begin(error) && store.add(package, archive, error) && store.commit(error);
+    }
     const QString catalogName = QStringLiteral("TeX Live catalog");
     const QString checksumPath = QDir(temporary.path()).filePath(QStringLiteral("texlive.tlpdb.sha512"));
     const QString signaturePath = checksumPath + QStringLiteral(".asc");

@@ -69,7 +69,7 @@ bool TexDownload::get(const QUrl &url, qint64 limit, QByteArray *contents, QStri
     if (error)
         error->clear();
     if (!contents || !validRepositoryUrl(url, url.path(), true) || limit <= 0
-            || limit > 32 * 1024 * 1024 || timeoutMs <= 0)
+            || limit > 80 * 1024 * 1024 || timeoutMs <= 0)
         return fail(error, QStringLiteral("The TeX Live download URL or size limit is invalid."));
     contents->clear();
     const bool resolvingMirror = m_mirrorBase.isEmpty();

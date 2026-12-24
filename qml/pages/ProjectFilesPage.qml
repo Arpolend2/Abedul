@@ -663,16 +663,10 @@ Page {
                 title: page.directory === "/" ? qsTr("Project files")
                        : page.directory.substring(page.directory.lastIndexOf("/") + 1)
             }
-            Label {
-                x: Theme.horizontalPageMargin
-                width: parent.width - 2 * x
-                wrapMode: Text.Wrap
-                color: Theme.errorColor
-                visible: overleafClient.filesError.length > 0 || page.externalError.length > 0
-                         || (overleafClient.offline === true && overleafClient.error && overleafClient.error.length > 0)
+            ErrorNotice {
                 text: page.externalError.length ? page.externalError
                       : overleafClient.filesError.length ? overleafClient.filesError
-                      : overleafClient.error || ""
+                      : overleafClient.offline === true ? overleafClient.error || "" : ""
             }
             Label {
                 x: Theme.horizontalPageMargin

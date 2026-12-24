@@ -141,7 +141,8 @@ class FakeProjectClient : public QObject
     Q_PROPERTY(QString projectActionError MEMBER projectActionError NOTIFY projectActionChanged)
     Q_PROPERTY(QObject *coverEditor MEMBER coverEditor)
     Q_PROPERTY(bool projectsCached MEMBER projectsCached)
-    Q_PROPERTY(bool offline MEMBER offline)
+    Q_PROPERTY(bool offline MEMBER offline NOTIFY offlineChanged)
+    Q_PROPERTY(bool backgroundCookiePending MEMBER backgroundCookiePending NOTIFY backgroundCookiePendingChanged)
     Q_PROPERTY(QString userId MEMBER userId)
     Q_PROPERTY(bool archiveBusy MEMBER archiveBusy NOTIFY archiveBusyChanged)
     Q_PROPERTY(QString archiveError MEMBER archiveError NOTIFY archiveStatusChanged)
@@ -151,11 +152,13 @@ public:
     bool coverShowsProjects = true;
     bool authenticated = true;
     bool projectCreationBusy = false;
+    QString projectsError;
     QString projectCreationError;
     QString projectActionError;
     QObject *coverEditor = nullptr;
     bool projectsCached = false;
     bool offline = false;
+    bool backgroundCookiePending = false;
     QString userId = QStringLiteral("user");
     bool archiveBusy = false;
     QString archiveError;
@@ -211,11 +214,13 @@ public:
     }
     bool busy() const { return m_busy; }
     void setBusy(bool busy) { m_busy = busy; emit busyChanged(); }
-    QString error() const { return QString(); }
+    QString error() const { return projectsError; }
     QString server() const { return QStringLiteral("https://example.org"); }
 signals:
     void projectsChanged();
     void busyChanged();
+    void offlineChanged();
+    void backgroundCookiePendingChanged();
     void projectCreationChanged();
     void projectActionChanged();
     void projectTrashChanged(const QString &projectId, const QString &action);
@@ -1299,17 +1304,81 @@ ApplicationWindow {
     QVERIFY(page->property("forwardNavigation").toBool());
     QQuickItem *selectionItem = qobject_cast<QQuickItem *>(monitor);
     QVERIFY(selectionItem);
-    const QPointF textPoint(75, 15);
+    renderControl.polishItems();
+    QRectF touchCaret;
+    QRectF mouseCaret;
+    const int tapIndex = 5;
+    QVERIFY(QMetaObject::invokeMethod(input, "positionToRectangle", Q_RETURN_ARG(QRectF, touchCaret),
+                                      Q_ARG(int, 1)));
+    QVERIFY(QMetaObject::invokeMethod(input, "positionToRectangle", Q_RETURN_ARG(QRectF, mouseCaret),
+                                      Q_ARG(int, tapIndex)));
+    QVERIFY(mouseCaret.x() > touchCaret.x());
+    const QPointF textPoint = mouseCaret.center();
     QPointF selectionPoint = input->mapToItem(selectionItem, textPoint);
     QVariant originalPosition;
     QVERIFY(QMetaObject::invokeMethod(monitor, "positionAt", Q_RETURN_ARG(QVariant, originalPosition),
                                       Q_ARG(QVariant, selectionPoint.x()), Q_ARG(QVariant, selectionPoint.y())));
-    selectionItem->setX(selectionItem->x() + 35);
+    selectionItem->setX(selectionItem->x() + mouseCaret.x() - touchCaret.x());
     selectionPoint = input->mapToItem(selectionItem, textPoint);
     QVariant shiftedPosition;
     QVERIFY(QMetaObject::invokeMethod(monitor, "positionAt", Q_RETURN_ARG(QVariant, shiftedPosition),
                                       Q_ARG(QVariant, selectionPoint.x()), Q_ARG(QVariant, selectionPoint.y())));
     QCOMPARE(shiftedPosition, originalPosition);
+
+    const auto positionAtEditorPoint = [&](const QPointF &point) {
+        int position = -1;
+        const qreal x = qBound(qreal(0), point.x(), input->width() - 1);
+        const qreal y = qBound(qreal(0), point.y(), input->height() - 1);
+        QMetaObject::invokeMethod(input, "positionAt", Q_RETURN_ARG(int, position),
+                                  Q_ARG(qreal, x), Q_ARG(qreal, y));
+        return position;
+    };
+    const auto areaPointer = [&]() {
+        return QPointF(monitor->property("mouseX").toReal(), monitor->property("mouseY").toReal());
+    };
+    const auto positionAtMouse = [&]() {
+        return positionAtEditorPoint(selectionItem->mapToItem(input, areaPointer()));
+    };
+    RelativePointerTracker *tracker = source->findChild<RelativePointerTracker *>();
+    QVERIFY(tracker);
+    QWindowSystemInterface::registerTouchDevice(&touchDevice);
+    const auto tapThroughTouch = [&](bool fromMouse) {
+        editor->setProperty("cursorPosition", 0);
+        renderControl.polishItems();
+        const QPoint tap = input->mapToScene(textPoint).toPoint();
+        QTest::touchEvent(&window, &touchDevice).press(0, tap, &window);
+        const bool usesTouchCoordinates = monitor->property("directTouchCoordinates").toBool();
+        const int anchorPosition = monitor->property("anchorPosition").toInt();
+        const int expected = fromMouse ? positionAtMouse() : tapIndex;
+        const int unmappedPosition = positionAtEditorPoint(areaPointer());
+        QTest::touchEvent(&window, &touchDevice).release(0, tap, &window);
+        QCOMPARE(usesTouchCoordinates, !fromMouse);
+        QVERIFY(expected >= 0 && expected != unmappedPosition);
+        QCOMPARE(anchorPosition, expected);
+        QCOMPARE(editor->property("cursorPosition").toInt(), fromMouse ? positionAtMouse() : tapIndex);
+    };
+    tapThroughTouch(false);
+
+    QElapsedTimer clock;
+    clock.start();
+    tracker->leftPressed(clock.msecsSinceReference());
+    tapThroughTouch(true);
+    tapThroughTouch(false);
+
+    clock.start();
+    tracker->leftPressed(clock.msecsSinceReference() - 1000);
+    tapThroughTouch(false);
+    QWindowSystemInterface::unregisterTouchDevice(&touchDevice);
+
+    const QPoint tap = input->mapToScene(textPoint).toPoint();
+    QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, tap);
+    QVERIFY(!monitor->property("directTouchCoordinates").toBool());
+    const int mousePosition = positionAtMouse();
+    QVERIFY(mousePosition >= 0);
+    QCOMPARE(monitor->property("anchorPosition").toInt(), mousePosition);
+    QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, tap);
+    QCOMPARE(editor->property("cursorPosition").toInt(), positionAtMouse());
+
     QFile log(QDir(diagnosticData.path).filePath(QStringLiteral("editor-input-diagnostic.log")));
     QVERIFY(log.open(QIODevice::ReadOnly));
     const QByteArray records = log.readAll();
@@ -1384,7 +1453,8 @@ ApplicationWindow {
     QVERIFY(monitor);
     QQuickItem *input = qobject_cast<QQuickItem *>(editor->property("_editor").value<QObject *>());
     QVERIFY(input);
-    editor->setProperty("text", QStringLiteral("alpha beta gamma delta\n").repeated(100));
+    const QString line = QStringLiteral("alpha beta gamma delta\n");
+    editor->setProperty("text", line.repeated(100));
     page->setProperty("dirty", false);
     QTouchDevice touchDevice;
     touchDevice.setType(QTouchDevice::TouchScreen);
@@ -1473,8 +1543,31 @@ ApplicationWindow {
         QVERIFY2(!monitor->contactActive(), qPrintable(context));
         reset();
     }
-    // Native mouse events use the same unrotated window coordinates.
     orientPage(Qt::LandscapeOrientation, 90);
+    reset();
+    const int tapIndex = 10 * line.size() + 5;
+    QRectF caret;
+    QVERIFY(QMetaObject::invokeMethod(input, "positionToRectangle", Q_RETURN_ARG(QRectF, caret),
+                                      Q_ARG(int, tapIndex)));
+    auto *viewport = qobject_cast<QQuickItem *>(codePane);
+    QVERIFY(viewport);
+    codePane->setProperty("contentY", caret.y() - caret.height() * 4);
+    renderControl.polishItems();
+    QVERIFY(codePane->property("contentY").toReal() > 0);
+    const QPoint tap = scene(caret.center());
+    QVERIFY(viewport->contains(viewport->mapFromScene(tap)));
+    QTest::touchEvent(&window, &touchDevice).press(0, tap, &window);
+    const int anchorPosition = area->property("anchorPosition").toInt();
+    codePane->setProperty("contentY", codePane->property("contentY").toReal() + caret.height() * 2);
+    renderControl.polishItems();
+    const bool textMoved = scene(caret.center()) != tap;
+    QTest::touchEvent(&window, &touchDevice).release(0, tap, &window);
+    QWindowSystemInterface::unregisterTouchDevice(&touchDevice);
+    QCOMPARE(anchorPosition, tapIndex);
+    QVERIFY(textMoved);
+    QCOMPARE(editor->property("cursorPosition").toInt(), tapIndex);
+
+    // Native mouse events use the same unrotated window coordinates.
     reset();
     const QPointF mouseStart = input->mapToScene(QPointF(1, 15));
     QMouseEvent press(QEvent::MouseButtonPress, mouseStart, Qt::LeftButton, Qt::LeftButton,
@@ -1488,7 +1581,6 @@ ApplicationWindow {
     QCOMPARE(monitor->dragDirection(), QStringLiteral("select"));
     QCoreApplication::sendEvent(&window, &release);
     QVERIFY(!editor->property("selectedText").toString().isEmpty());
-    QWindowSystemInterface::unregisterTouchDevice(&touchDevice);
 }
 
 void AutoLoginTests::editorPaneDividerMouseDrag()
@@ -3174,7 +3266,12 @@ void AutoLoginTests::completesLatexCommands()
     input->setProperty("cursorPosition", 2);
     QVERIFY(!wolframPopup->isVisible());
     QVERIFY(QMetaObject::invokeMethod(wolframShortcut, "activated"));
-    QCOMPARE(wolframText->property("text").toString(), QStringLiteral("Add your WolframAlpha AppID in Settings first."));
+    QObject *wolframError = page->findChild<QObject *>(QStringLiteral("wolframAlphaError"));
+    QVERIFY(wolframError);
+    QCOMPARE(wolframError->property("text").toString(), QStringLiteral("Add your WolframAlpha AppID in Settings first."));
+    QVERIFY(!wolframPopup->isVisible());
+    QVERIFY(wolframText->property("text").toString().isEmpty());
+    page->setProperty("wolframVisible", true);
     for (const QSize &size : {QSize(600, 800), QSize(1024, 600)}) {
         view.resize(size);
         QCoreApplication::processEvents();
@@ -3216,7 +3313,8 @@ void AutoLoginTests::completesLatexCommands()
     QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
     QCoreApplication::sendEvent(formula, &enter);
     QVERIFY(page->property("wolframInputSubmitted").toBool());
-    QCOMPARE(formulaResult->property("text").toString(),
+    QVERIFY(formulaResult->property("text").toString().isEmpty());
+    QCOMPARE(wolframError->property("text").toString(),
              QStringLiteral("Add your WolframAlpha AppID in Settings first."));
     for (const QSize &size : {QSize(600, 800), QSize(1024, 600)}) {
         view.resize(size);
@@ -3236,7 +3334,7 @@ void AutoLoginTests::completesLatexCommands()
     QObject *reversoShortcut = page->findChild<QObject *>(QStringLiteral("reversoShortcut"));
     QQuickItem *reversoPopup = page->findChild<QQuickItem *>(QStringLiteral("reversoPopup"));
     QObject *reversoInput = page->findChild<QObject *>(QStringLiteral("reversoInput"));
-    QObject *reversoResult = page->findChild<QObject *>(QStringLiteral("reversoResult"));
+    QObject *reversoResult = page->findChild<QObject *>(QStringLiteral("reversoError"));
     QQuickItem *reversoInputContainer = page->findChild<QQuickItem *>(QStringLiteral("reversoInputContainer"));
     QQuickItem *reversoSubmit = page->findChild<QQuickItem *>(QStringLiteral("reversoSubmit"));
     QVERIFY(reversoButton && reversoShortcut && reversoPopup && reversoInput && reversoResult
@@ -3722,8 +3820,10 @@ void AutoLoginTests::editorScrollsLongDocuments()
     emit aiClient->resultReady(QStringLiteral("not JSON"));
     QVERIFY(page->property("aiSuggestion").toString().isEmpty());
     QVERIFY(!page->property("aiCompletionError").toString().isEmpty());
-    QVERIFY(popup->isVisible());
-    QCOMPARE(popupText->property("text").toString(), page->property("aiCompletionError").toString());
+    QObject *aiErrorNotice = page->findChild<QObject *>(QStringLiteral("aiCompletionErrorNotice"));
+    QVERIFY(aiErrorNotice);
+    QVERIFY(!popup->isVisible());
+    QCOMPARE(aiErrorNotice->property("text").toString(), page->property("aiCompletionError").toString());
 
     QCoreApplication::processEvents();
     QTest::keyClick(&window, Qt::Key_I, Qt::ControlModifier);
@@ -3732,8 +3832,8 @@ void AutoLoginTests::editorScrollsLongDocuments()
     QVERIFY(!aiProgress->isVisible());
     QVERIFY(!aiClient->error().isEmpty());
     QCOMPARE(page->property("aiCompletionError").toString(), aiClient->error());
-    QVERIFY(popup->isVisible());
-    QCOMPARE(popupText->property("text").toString(), aiClient->error());
+    QVERIFY(!popup->isVisible());
+    QCOMPARE(aiErrorNotice->property("text").toString(), aiClient->error());
     const int errorChatPushes = stack.pushes;
     QTest::keyClick(&window, Qt::Key_I, Qt::ControlModifier | Qt::ShiftModifier);
     QTRY_VERIFY(generatorPopup->isVisible());
@@ -3874,12 +3974,12 @@ void AutoLoginTests::editorScrollsLongDocuments()
             ? qMax(qreal(0), middlePoint.y() + middleCursor.height())
             : qMax(qreal(0), middlePoint.y() - aiProgress->height());
     QCOMPARE(aiProgress->y(), pane->y() + expectedY);
-    page->setProperty("aiCompletionError", QStringLiteral("OpenRouter error"));
+    page->setProperty("aiSuggestion", QStringLiteral("OpenRouter suggestion"));
     QVERIFY(popup->isVisible());
-    QCOMPARE(popupText->property("text").toString(), QStringLiteral("OpenRouter error"));
+    QCOMPARE(popupText->property("text").toString(), QStringLiteral("OpenRouter suggestion"));
     QVERIFY(popup->x() >= 0 && popup->x() + popup->width() <= pane->width());
     QVERIFY(popup->y() >= 0 && popup->y() + popup->height() <= pane->height());
-    page->setProperty("aiCompletionError", QString());
+    page->setProperty("aiSuggestion", QString());
     const qreal previousY = aiProgress->y();
     pane->setProperty("contentY", pane->property("contentY").toReal() + 20);
     QCOMPARE(aiProgress->y(), previousY - 20);
@@ -3988,30 +4088,52 @@ void AutoLoginTests::projectViewFiltersArchived()
 {
     FakeProjectClient client;
     client.projectsCached = true;
+    client.projectsError = QStringLiteral("Project refresh failed");
     QTemporaryDir directory;
     DraftStore drafts(directory.path());
     QQmlEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("overleafClient"), &client);
     engine.rootContext()->setContextProperty(QStringLiteral("draftStore"), &drafts);
     const QUrl base = QUrl::fromLocalFile(QStringLiteral(AUTO_LOGIN_QML_PATH));
-    QQmlComponent component(&engine, base.resolved(QUrl(QStringLiteral("ProjectsPage.qml"))));
+    QQmlComponent component(&engine);
+    component.setData(R"QML(
+import QtQuick 2.0
+import Sailfish.Silica 1.0
+ApplicationWindow {
+    property var projectsPage
+    initialPage: Component { Page {} }
+    function openProjects() {
+        projectsPage = pageStack.push(Qt.resolvedUrl("ProjectsPage.qml"), {}, PageStackAction.Immediate)
+    }
+}
+)QML", base);
     QVERIFY2(component.isReady(), qPrintable(component.errorString()));
-    QScopedPointer<QObject> page(component.create());
-    QVERIFY2(page, qPrintable(component.errorString()));
+    QQuickRenderControl renderControl;
+    QQuickWindow window(&renderControl);
+    QScopedPointer<QQuickItem> root(qobject_cast<QQuickItem *>(component.create()));
+    QVERIFY2(root, qPrintable(component.errorString()));
+    root->setParentItem(window.contentItem());
+    QVERIFY(QMetaObject::invokeMethod(root.data(), "openProjects"));
+    QQuickItem *page = root->property("projectsPage").value<QQuickItem *>();
+    QVERIFY(page);
     QVERIFY(page->property("backNavigation").toBool());
     QObject *list = page->findChild<QObject *>(QStringLiteral("projectList"));
-    QObject *loading = page->findChild<QObject *>(QStringLiteral("projectsLoading"));
+    QQuickItem *status = page->findChild<QQuickItem *>(QStringLiteral("projectsStatus"));
+    QQuickItem *statusLabel = page->findChild<QQuickItem *>(QStringLiteral("projectsStatusLabel"));
     QObject *create = page->findChild<QObject *>(QStringLiteral("createProject"));
     QObject *archive = page->findChild<QObject *>(QStringLiteral("showArchived"));
     QObject *trash = page->findChild<QObject *>(QStringLiteral("showTrash"));
     QObject *server = page->findChild<QObject *>(QStringLiteral("changeServer"));
     QObject *settings = page->findChild<QObject *>(QStringLiteral("projectSettings"));
-    QQuickItem *pageItem = qobject_cast<QQuickItem *>(page.data());
     QQuickItem *appBar = page->findChild<QQuickItem *>(QStringLiteral("projectsAppBar"));
     QQuickItem *listItem = qobject_cast<QQuickItem *>(list);
     QVERIFY(list);
-    QVERIFY(pageItem && appBar && listItem);
-    QVERIFY(loading);
+    QVERIFY(appBar && listItem);
+    QVERIFY(status && statusLabel);
+    const QQuickItem *header = list->property("headerItem").value<QQuickItem *>();
+    QVERIFY(header);
+    for (const QQuickItem *item : header->childItems())
+        QVERIFY(item->property("text").toString() != client.projectsError);
     QVERIFY(!page->findChild<QObject *>(QStringLiteral("refreshProjects")));
     QVERIFY(!page->findChild<QObject *>(QStringLiteral("projectsRefreshSpacer")));
     QVERIFY(create && archive && trash && server && settings);
@@ -4021,6 +4143,7 @@ void AutoLoginTests::projectViewFiltersArchived()
         qobject_cast<QQuickItem *>(settings)
     };
     const QList<QQuickItem *> appBarItems = actionOrder.first()->parentItem()->childItems();
+    QVERIFY(appBarItems.contains(status));
     for (int i = 0; i + 1 < actionOrder.size(); ++i) {
         const int position = appBarItems.indexOf(actionOrder.at(i));
         QVERIFY(position >= 0);
@@ -4031,25 +4154,59 @@ void AutoLoginTests::projectViewFiltersArchived()
     QCOMPARE(trash->property("text").toString(), QStringLiteral("Trash"));
     QCOMPARE(server->property("text").toString(), QStringLiteral("Server"));
     QCOMPARE(settings->property("text").toString(), QStringLiteral("Settings"));
+    QVERIFY(!status->isVisible());
+    client.offline = true;
+    emit client.offlineChanged();
+    QVERIFY(appBar->isVisible());
+    QVERIFY(status->isVisible());
+    QVERIFY(!status->property("loading").toBool());
+    QCOMPARE(statusLabel->property("text").toString(), QStringLiteral("Offline"));
     for (const QSize &size : {QSize(600, 800), QSize(800, 600)}) {
-        pageItem->setSize(size);
-        QTRY_COMPARE(pageItem->width(), qreal(size.width()));
-        QCOMPARE(appBar->width(), pageItem->width());
+        window.resize(size);
+        window.contentItem()->setSize(size);
+        root->setSize(size);
+        QCoreApplication::processEvents();
+        renderControl.polishItems();
+        QTRY_COMPARE(page->width(), qreal(size.width()));
+        QCOMPARE(appBar->width(), page->width());
+        for (bool loading : {false, true}) {
+            client.backgroundCookiePending = loading;
+            emit client.backgroundCookiePendingChanged();
+            QCoreApplication::processEvents();
+            renderControl.polishItems();
+            QVERIFY(statusLabel->isVisible());
+            QCOMPARE(statusLabel->property("text").toString(),
+                     loading ? QStringLiteral("Loading") : QStringLiteral("Offline"));
+            const QRectF labelBounds = statusLabel->mapRectToItem(status, statusLabel->boundingRect());
+            QVERIFY(labelBounds.left() > 0);
+            QVERIFY(labelBounds.right() <= status->width());
+            const QRectF statusBounds = status->mapRectToItem(appBar, status->boundingRect());
+            QVERIFY(statusBounds.left() >= 0);
+            QVERIFY(statusBounds.right() <= appBar->width());
+            QVERIFY(status->x() + status->width() <= actionOrder.first()->x());
+        }
         QVERIFY(qAbs(listItem->y() - (appBar->y() + appBar->height())) < 1.0);
-        QVERIFY(qAbs(listItem->height() + listItem->y() - pageItem->height()) < 1.0);
+        QVERIFY(qAbs(listItem->height() + listItem->y() - page->height()) < 1.0);
     }
-    QVERIFY(!loading->property("enabled").toBool());
-    QVERIFY(QMetaObject::invokeMethod(page.data(), "refreshProjectsFromPull"));
+    QVERIFY(status->property("loading").toBool());
+    client.backgroundCookiePending = false;
+    emit client.backgroundCookiePendingChanged();
+    QVERIFY(!status->property("loading").toBool());
+    client.offline = false;
+    emit client.offlineChanged();
+    QVERIFY(!status->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(page, "refreshProjectsFromPull"));
     QCOMPARE(client.refreshCount, 1);
     QVERIFY(page->property("pullRefreshPending").toBool());
-    client.projectsCached = false;
     client.setBusy(true);
     QVERIFY(page->property("pullRefreshPending").toBool());
-    QVERIFY(loading->property("enabled").toBool());
-    QCOMPARE(loading->property("text").toString(), QStringLiteral("Loading projects…"));
+    QVERIFY(status->isVisible());
+    QVERIFY(status->property("loading").toBool());
+    QCOMPARE(statusLabel->property("text").toString(), QStringLiteral("Loading"));
+    client.projectsCached = false;
     client.setBusy(false);
     QTRY_VERIFY(!page->property("pullRefreshPending").toBool());
-    QVERIFY(!loading->property("enabled").toBool());
+    QVERIFY(!status->isVisible());
     QCOMPARE(list->property("count").toInt(), 1);
     const QVariantList active = list->property("model").toList();
     QCOMPARE(active.at(0).toMap().value(QStringLiteral("name")).toString(), QStringLiteral("Active"));

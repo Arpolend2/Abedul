@@ -20,10 +20,13 @@ Page {
         Label {
             x: Theme.horizontalPageMargin
             width: parent.width - 2 * x
-            visible: client && (client.busy || client.error.length > 0)
+            visible: client && client.busy
             wrapMode: Text.Wrap
-            color: client && client.error.length ? Theme.errorColor : Theme.secondaryColor
-            text: client && client.error.length ? client.error : qsTr("Waiting for OpenRouter…")
+            color: Theme.secondaryColor
+            text: qsTr("Waiting for OpenRouter…")
+        }
+        ErrorNotice {
+            text: client ? client.error : ""
         }
         Button {
             anchors.horizontalCenter: parent.horizontalCenter

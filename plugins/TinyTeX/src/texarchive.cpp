@@ -9,6 +9,7 @@
 
 namespace {
 const qint64 MaxExpandedBytes = 64 * 1024 * 1024;
+const qint64 MaxCmSuperExpandedBytes = 96 * 1024 * 1024;
 const int MaxEntries = 8192;
 const uint64_t MaxDecoderMemory = 128 * 1024 * 1024;
 
@@ -19,7 +20,7 @@ bool fail(QString *error, const QString &message)
     return false;
 }
 
-bool decompress(const QByteArray &input, QByteArray *output, QString *error)
+bool decompress(const QByteArray &input, qint64 limit, QByteArray *output, QString *error)
 {
     lzma_stream stream = LZMA_STREAM_INIT;
     if (lzma_stream_decoder(&stream, MaxDecoderMemory, LZMA_CONCATENATED) != LZMA_OK)
@@ -33,7 +34,7 @@ bool decompress(const QByteArray &input, QByteArray *output, QString *error)
         stream.avail_out = sizeof(buffer);
         result = lzma_code(&stream, LZMA_FINISH);
         const qint64 produced = static_cast<qint64>(sizeof(buffer) - stream.avail_out);
-        if (produced > MaxExpandedBytes - output->size()) {
+        if (produced > limit - output->size()) {
             lzma_end(&stream);
             return fail(error, QStringLiteral("The expanded TeX Live package is too large."));
         }
@@ -119,7 +120,9 @@ bool TexArchive::extract(const QByteArray &archive, const TexCatalog::Package &p
                                       | QDir::NoDotAndDotDot).isEmpty())
         return fail(error, QStringLiteral("The package staging directory is not empty."));
     QByteArray tar;
-    if (!decompress(archive, &tar, error))
+    const qint64 limit = package.name == QStringLiteral("cm-super") ? MaxCmSuperExpandedBytes
+                                                                      : MaxExpandedBytes;
+    if (!decompress(archive, limit, &tar, error))
         return false;
     QSet<QString> entries;
     qint64 offset = 0;
@@ -144,7 +147,7 @@ bool TexArchive::extract(const QByteArray &archive, const TexCatalog::Package &p
         for (int i = 0; i < 512; ++i)
             actualChecksum += i >= 148 && i < 156 ? 32 : static_cast<unsigned char>(header[i]);
         if (storedChecksum != actualChecksum || QByteArray(header + 257, 5) != QByteArrayLiteral("ustar")
-                || size > static_cast<quint64>(MaxExpandedBytes))
+                || size > static_cast<quint64>(limit))
             return fail(error, QStringLiteral("The TeX Live package contains an invalid tar header."));
         const char type = header[156];
         if (type != '0' && type != '\0' && type != '5')

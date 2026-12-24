@@ -21,6 +21,7 @@ int main(int argc, char **argv)
     QScopedPointer<QGuiApplication> app(Aurora::Application::application(argc, argv));
     app->setOrganizationName(QStringLiteral("ru.abedul"));
     app->setApplicationName(QStringLiteral("python"));
+    app->setApplicationVersion(QStringLiteral(ABEDUL_PYTHON_VERSION));
     QTranslator translator;
     if (QLocale::system().language() == QLocale::Russian) {
         const QString path = Aurora::Application::pathTo(QStringLiteral("translations")).toLocalFile();

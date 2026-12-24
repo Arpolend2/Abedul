@@ -6,7 +6,9 @@
     <message><source>Плагин Python</source><translation>Плагин Python</translation></message>
     <message><source>Python Plugin</source><translation>Плагин Python</translation></message>
     <message><source>Run Python blocks in Abedul.</source><translation>Выполнение блоков Python в Abedul.</translation></message>
+    <message><source>Run Python blocks in Abedul</source><translation>Выполнение блоков Python в Abedul</translation></message>
     <message><source>About the plugin</source><translation>О плагине</translation></message>
+    <message><source>Plugin version: %1</source><translation>Версия плагина: %1</translation></message>
     <message><source>Run Python blocks in Abedul with Ctrl+P.</source><translation>Запускайте блоки Python в Abedul сочетанием Ctrl+P.</translation></message>
 </context>
 <context>

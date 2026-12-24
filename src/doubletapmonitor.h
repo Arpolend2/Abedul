@@ -73,6 +73,8 @@ public:
     bool relativePointerEnabled() const;
     void setRelativePointerEnabled(bool enabled);
     bool relativePointerActive() const;
+    Q_INVOKABLE bool useTouchCoordinates() const;
+    Q_INVOKABLE QPointF touchPositionInEditor() const;
     Q_INVOKABLE void recordDiagnostic(const QString &message);
     Q_INVOKABLE void cancelContact();
     Q_INVOKABLE void acceptWheel();
@@ -111,6 +113,7 @@ private:
     };
     void updateWindow(QQuickWindow *window);
     void updateRelativeTracking();
+    bool takeRecentMousePress();
     void startRelativeEstimate(const QPointF &scenePosition);
     void resumeRelativeEstimate();
     void advanceRelativeEstimate(const QString &device, qreal dx, qreal dy, qreal speed);
@@ -151,6 +154,9 @@ private:
     bool m_nativeMouse = false;
     bool m_contactActive = false;
     bool m_touchActive = false;
+    bool m_touchFromMouse = false;
+    QPointF m_touchEditorPosition;
+    qint64 m_rawPressTimeMs = -1;
     bool m_wheelHandled = false;
     QPointF m_contactStart;
     QString m_dragDirection;

@@ -62,15 +62,9 @@ Dialog {
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
             }
-            Label {
+            ErrorNotice {
                 objectName: "doiError"
-                x: Theme.horizontalPageMargin
-                width: parent.width - 2 * x
-                visible: client.error.length > 0
                 text: client.error
-                textFormat: Text.PlainText
-                color: Theme.errorColor
-                wrapMode: Text.Wrap
             }
             Label {
                 objectName: "doiKeyNotice"

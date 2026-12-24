@@ -1,6 +1,7 @@
 #include "texinstaller.h"
 
 #include "texcatalog.h"
+#include "texarchive.h"
 #include "texdownload.h"
 #include "texstore.h"
 #include "texverification.h"
@@ -394,6 +395,7 @@ private slots:
     void stopsAfterMirrorAttemptsAreExhausted();
     void reusesVerifiedCatalogWithinRequest();
     void reusesCatalogFromDiskUntilError();
+    void installsPinnedCmSuper();
 };
 
 void TexInstallerTests::retriesBadsigAndInstallsOnlyVerifiedArchive()
@@ -619,6 +621,68 @@ void TexInstallerTests::reusesCatalogFromDiskUntilError()
     QCOMPARE(fullCatalogRequests(requests), 1);
     QVERIFY(damaged.open(QIODevice::ReadOnly));
     QCOMPARE(damaged.readAll(), fixture.catalog);
+}
+
+void TexInstallerTests::installsPinnedCmSuper()
+{
+    const QString archivePath = QString::fromLocal8Bit(qgetenv("ABEDUL_TEST_CM_SUPER_ARCHIVE"));
+    const QString verifier = QString::fromLocal8Bit(qgetenv("ABEDUL_TEST_GPGV"));
+    if (archivePath.isEmpty() || verifier.isEmpty())
+        QSKIP("Set ABEDUL_TEST_CM_SUPER_ARCHIVE and ABEDUL_TEST_GPGV.");
+    QByteArray archive;
+    QVERIFY(readFile(archivePath, &archive));
+    QTemporaryDir workspace;
+    QVERIFY(workspace.isValid());
+    const QString texRoot = QDir(workspace.path()).filePath(QStringLiteral("texroot"));
+    QVERIFY(QDir().mkpath(QDir(texRoot).filePath(QStringLiteral("tlpkg"))));
+    QFile bundled(QDir(texRoot).filePath(QStringLiteral("tlpkg/texlive.tlpdb")));
+    QVERIFY(bundled.open(QIODevice::WriteOnly));
+    QVERIFY(bundled.write("name placeholder\n") > 0);
+    bundled.close();
+    FakeNetworkAccessManager network([&archive](const QUrl &url) {
+        if (url.host() == QStringLiteral("mirror.ctan.org"))
+            return FakeResponse{307, mirrorRedirect(url, QStringLiteral("mirror-a.example")),
+                                QByteArray(), QNetworkReply::NoError};
+        return success(archive);
+    });
+    const QString storage = QDir(workspace.path()).filePath(QStringLiteral("storage"));
+    TexInstaller installer(TexInstaller::cmSuperRequest(), QString(), texRoot, storage, verifier,
+                           QString(), 180000, &network, nullptr);
+    QString error;
+    QVERIFY2(installer.install(&error), qPrintable(error));
+    QCOMPARE(network.requests().size(), 2);
+    QVERIFY(network.requests().last().path().endsWith(QStringLiteral("/archive/cm-super.tar.xz")));
+    TexStore store(storage);
+    QVERIFY2(store.load(&error), qPrintable(error));
+    QVERIFY(store.installed().contains(QStringLiteral("cm-super")));
+    QDirIterator fonts(storage, QStringList{QStringLiteral("sfrm1000.pfb")}, QDir::Files,
+                       QDirIterator::Subdirectories);
+    QVERIFY(fonts.hasNext());
+    TexInstaller again(TexInstaller::cmSuperRequest(), QString(), texRoot, storage, verifier,
+                       QString(), 180000, &network, nullptr);
+    QVERIFY(!again.install(&error));
+    QCOMPARE(network.requests().size(), 2);
+
+    QTemporaryDir otherOutput;
+    QVERIFY(otherOutput.isValid());
+    TexCatalog::Package otherPackage;
+    otherPackage.name = QStringLiteral("other");
+    otherPackage.archiveSize = archive.size();
+    otherPackage.archiveSha512 = QCryptographicHash::hash(archive, QCryptographicHash::Sha512).toHex();
+    QVERIFY(!TexArchive::extract(archive, otherPackage, otherOutput.path(), &error));
+    QVERIFY(error.contains(QStringLiteral("too large")));
+
+    FakeNetworkAccessManager badNetwork([](const QUrl &url) {
+        if (url.host() == QStringLiteral("mirror.ctan.org"))
+            return FakeResponse{307, mirrorRedirect(url, QStringLiteral("mirror-b.example")),
+                                QByteArray(), QNetworkReply::NoError};
+        return success(QByteArrayLiteral("invalid archive"));
+    });
+    const QString badStorage = QDir(workspace.path()).filePath(QStringLiteral("bad-storage"));
+    TexInstaller invalid(TexInstaller::cmSuperRequest(), QString(), texRoot, badStorage, verifier,
+                         QString(), 180000, &badNetwork, nullptr);
+    QVERIFY(!invalid.install(&error));
+    QVERIFY(!QFileInfo::exists(QDir(badStorage).filePath(QStringLiteral("installed.json"))));
 }
 
 QTEST_GUILESS_MAIN(TexInstallerTests)

@@ -48,12 +48,7 @@ Page {
         header: Column {
             width: parent.width
             PageHeader { title: qsTr("Choose main document") }
-            Label {
-                x: Theme.horizontalPageMargin
-                width: parent.width - 2 * x
-                wrapMode: Text.Wrap
-                color: Theme.errorColor
-                visible: overleafClient.filesError.length > 0
+            ErrorNotice {
                 text: overleafClient.filesError
             }
         }

@@ -1,6 +1,6 @@
 Name:       ru.abedul.typst
 Summary:    Offline Typst service for Abedul
-Version:    0.1.0
+Version:    2.1.3
 Release:    10
 Group:      Qt/Qt
 License:    GPL-3.0-only AND Apache-2.0 AND LicenseRef-Typst-ThirdParty
@@ -27,7 +27,7 @@ The bundled runtime's third-party licenses are included in runtime/NOTICE.
 %autosetup
 
 %build
-%cmake -GNinja
+%cmake -GNinja -DABEDUL_PACKAGE_VERSION=%{version}-%{release}
 %ninja_build -j2
 
 %install

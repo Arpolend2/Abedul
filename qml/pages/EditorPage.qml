@@ -505,6 +505,7 @@ Page {
     WolframAlphaClient {
         id: wolframClient
         objectName: "editorWolframAlphaClient"
+        onErrorChanged: if (error.length) page.wolframVisible = false
     }
     function closeWolframResult() {
         if (page.wolframVisible)
@@ -524,9 +525,12 @@ Page {
         aiGeneratorPopup.close()
         page.clearAiCompletion()
         wolframClient.reload()
+        if (wolframClient.error.length) {
+            wolframErrorNotice.show(wolframClient.error)
+            return
+        }
         page.wolframVisible = true
-        if (!wolframClient.error.length)
-            wolframClient.request(equation)
+        wolframClient.request(equation)
     }
     function openWolframInput() {
         if (page.wolframInputVisible) {
@@ -553,7 +557,9 @@ Page {
             return
         wolframClient.reload()
         page.wolframInputSubmitted = true
-        if (!wolframClient.error.length)
+        if (wolframClient.error.length)
+            wolframErrorNotice.show(wolframClient.error)
+        else
             wolframClient.request(wolframInput.text)
     }
     function openReverso() {
@@ -633,7 +639,7 @@ Page {
     function openSciHubSearch() {
         var url = overleafClient.sciHubSearchUrl(sciHubInput.text)
         if (!url || !url.toString().length || !Qt.openUrlExternally(url))
-            sciHubError.text = qsTr("Could not open the address. Check the Sci-Hub address in Settings.")
+            sciHubError.show(qsTr("Could not open the address. Check the Sci-Hub address in Settings."))
         else
             sciHubPopup.visible = false
     }
@@ -952,7 +958,7 @@ Page {
             return
         var start = input.selectionStart
         if (!completionKeys.replace(start, input.selectionEnd, replaceInput.text)) {
-            searchMessage = qsTr("Could not replace the match.")
+            searchMessage = ""; wolframErrorNotice.show(qsTr("Could not replace the match."))
             return
         }
         input.cursorPosition = start + replaceInput.text.length
@@ -974,7 +980,7 @@ Page {
         var position = input.cursorPosition
         var replacement = parts.join(replaceInput.text)
         if (!completionKeys.replace(0, input.length, replacement)) {
-            searchMessage = qsTr("Could not replace the match.")
+            searchMessage = ""; wolframErrorNotice.show(qsTr("Could not replace the match."))
             return
         }
         input.cursorPosition = Math.min(position, input.length)
@@ -1102,7 +1108,7 @@ Page {
                 pendingPythonHighlightText = editor.text
                 pendingPythonHighlightFile = currentFile
                 pythonWaiting = true
-                pythonResultText = qsTr("Running Python…")
+                pythonResultText = qsTr("Running PythonвЂ¦")
                 python.run(result.source)
             }
         }
@@ -2036,7 +2042,7 @@ Page {
 
                 PopupMenuItem {
                     objectName: "moreInsertDoi"
-                    text: qsTr("Insert from DOI…")
+                    text: qsTr("Insert from DOIвЂ¦")
                     visible: page.bibliographyFile && page.editorActionInMore("editorDoi")
                     enabled: page.initialized && editor.enabled
                     onClicked: page.openDoiDialog()
@@ -2502,19 +2508,15 @@ Page {
                             Text {
                                 anchors.centerIn: parent
                                 color: "white"
-                                text: "гоп"
+                                text: "РіРѕРї"
                                 font.bold: true
                                 font.pixelSize: Theme.fontSizeLarge
                             }
                             MouseArea { anchors.fill: parent; onClicked: page.openSciHubSearch() }
                         }
                     }
-                    Label {
+                    ErrorNotice {
                         id: sciHubError
-                        width: parent.width
-                        visible: text.length > 0
-                        color: Theme.errorColor
-                        wrapMode: Text.Wrap
                     }
                 }
             }
@@ -2644,11 +2646,16 @@ Page {
                         visible: page.wolframInputSubmitted
                         wrapMode: Text.Wrap
                         textFormat: Text.PlainText
-                        color: wolframClient.error.length ? Theme.errorColor : "white"
+                        color: "white"
                         font.pixelSize: Theme.fontSizeSmall
-                        text: wolframClient.error.length ? wolframClient.error
-                              : wolframClient.busy ? qsTr("Waiting for WolframAlpha…")
+                        text: wolframClient.error.length ? ""
+                              : wolframClient.busy ? qsTr("Waiting for WolframAlphaвЂ¦")
                               : wolframClient.result
+                    }
+                    ErrorNotice {
+                        id: wolframErrorNotice
+                        objectName: "wolframAlphaError"
+                        text: wolframClient.error
                     }
                 }
                 VerticalScrollDecorator {}
@@ -2789,7 +2796,7 @@ Page {
                         wrapMode: Text.Wrap
                         color: Theme.secondaryColor
                         visible: page.showingCachedFile
-                        text: documentClient.sourceBusy ? qsTr("Showing a local copy while updating…")
+                        text: documentClient.sourceBusy ? qsTr("Showing a local copy while updatingвЂ¦")
                                                        : qsTr("Showing a local copy; it may be out of date.")
                     }
                     Label {
@@ -2801,22 +2808,8 @@ Page {
                         text: page.localMode ? qsTr("Changes to %1 are not saved to the file.").arg(page.currentFile)
                                              : qsTr("Local changes to %1 are not saved to Overleaf.").arg(page.currentFile)
                     }
-                    Label {
+                    ErrorNotice {
                         objectName: "editorError"
-                        x: Theme.horizontalPageMargin
-                        width: parent.width - 2 * x
-                        wrapMode: Text.Wrap
-                        textFormat: Text.PlainText
-                        color: Theme.errorColor
-                        visible: pageDraftStore.error.length > 0 || documentClient.sourceError.length > 0
-                                 || (page.offline && overleafClient.error && overleafClient.error.length > 0)
-                                 || page.actionError.length > 0 || externalPdf.error.length > 0
-                                 || (page.typstProject && page.localCompiler
-                                     && page.localCompiler.projectName === page.projectId
-                                     && page.localCompiler.error.length > 0)
-                                 || (page.aiEnabled && page.aiClientOtherError.length > 0)
-                                 || (overleafClient.archiveProject === page.projectId
-                                     && overleafClient.archiveError.length > 0)
                         text: pageDraftStore.error.length ? pageDraftStore.error
                               : documentClient.sourceError.length ? documentClient.sourceError
                               : page.offline && overleafClient.error && overleafClient.error.length ? overleafClient.error
@@ -2853,7 +2846,7 @@ Page {
                         color: Theme.secondaryColor
                         visible: overleafClient.archiveProject === page.projectId
                                  && (overleafClient.archiveBusy || overleafClient.archivePath.length > 0)
-                        text: overleafClient.archiveBusy ? qsTr("Downloading project ZIP…")
+                        text: overleafClient.archiveBusy ? qsTr("Downloading project ZIPвЂ¦")
                               : qsTr("ZIP saved to %1").arg(overleafClient.archivePath)
                     }
                     Button {
@@ -3080,12 +3073,15 @@ Page {
                                 ? editor.menu[editor.menu.length - 1]._parentPopup : null
                             property int anchorPosition: 0
                             property bool extendingSelection: false
+                            property bool directTouchCoordinates: false
                             property string gesture: ""
                             function resetGesture() {
                                 gesture = ""
+                                directTouchCoordinates = false
                             }
                             function positionAt(x, y) {
-                                var point = editorMouseSelection.mapToItem(editor._editor, x, y)
+                                var point = directTouchCoordinates ? mouseSource.touchPositionInEditor()
+                                            : editorMouseSelection.mapToItem(editor._editor, x, y)
                                 return editor._editor.positionAt(
                                             Math.max(0, Math.min(editor._editor.width - 1, point.x)),
                                             Math.max(0, Math.min(editor._editor.height - 1, point.y)))
@@ -3102,8 +3098,11 @@ Page {
                                                              + " accepted=" + mouse.accepted)
                                 if (mouse.button !== Qt.LeftButton)
                                     return
+                                directTouchCoordinates = mouseSource.useTouchCoordinates()
                                 var position = positionAt(mouse.x, mouse.y)
-                                mouseSource.recordDiagnostic("area-position-valid=" + (position >= 0))
+                                mouseSource.recordDiagnostic("area-position-valid=" + (position >= 0)
+                                                             + " coordinates="
+                                                             + (directTouchCoordinates ? "touch" : "mapped"))
                                 if (position < 0)
                                     return
                                 extendingSelection = !!(mouse.modifiers & Qt.ShiftModifier)
@@ -3158,12 +3157,21 @@ Page {
                                 mouseSource.recordDiagnostic("area-released button=" + mouse.button
                                                              + " accepted=" + mouse.accepted)
                                 if (mouse.button === Qt.LeftButton && gesture === "pending") {
-                                    var cursor = positionAt(mouse.x, mouse.y)
+                                    // A tap keeps the hit from touch-down even if the editor moves before release.
+                                    var cursor = directTouchCoordinates && !extendingSelection
+                                                 ? anchorPosition : positionAt(mouse.x, mouse.y)
                                     if (cursor >= 0) {
                                         editor._editor.cursorPosition = extendingSelection ? anchorPosition : cursor
                                         editor._editor.forceActiveFocus()
                                         if (extendingSelection)
                                             editor._editor.moveCursorSelection(cursor, TextInput.SelectCharacters)
+                                        if (directTouchCoordinates) {
+                                            var caret = editor._editor.cursorRectangle
+                                            var caretScene = editor._editor.mapToItem(null, caret.x, caret.y + caret.height / 2)
+                                            mouseSource.recordDiagnostic("touch-caret requested=" + cursor
+                                                + " applied=" + editor._editor.cursorPosition
+                                                + " scene=" + Math.round(caretScene.x) + "," + Math.round(caretScene.y))
+                                        }
                                     }
                                 }
                                 resetGesture()
@@ -3249,8 +3257,8 @@ Page {
                             radius: Theme.paddingLarge
                             visible: !page.wolframVisible && editor._editor.activeFocus
                                      && (!page.latexSuggestion || !page.latexSuggestion.doi)
-                                     && (page.aiCompletionError.length > 0 || !!page.latexSuggestion || page.aiSuggestion.length > 0)
-                                     && (page.aiCompletionError.length > 0 || !completionHint.visible)
+                                     && (!!page.latexSuggestion || page.aiSuggestion.length > 0)
+                                     && !completionHint.visible
                             Text {
                                 id: popupText
                                 objectName: "latexCompletionPopupText"
@@ -3258,8 +3266,7 @@ Page {
                                 width: Math.min(implicitWidth, parent.width - Theme.paddingMedium * 2)
                                 wrapMode: Text.Wrap
                                 textFormat: Text.PlainText
-                                text: page.aiCompletionError.length ? page.aiCompletionError
-                                      : page.latexSuggestion
+                                text: page.latexSuggestion
                                       ? page.latexSuggestion.display
                                         + (page.completionTabHintActive && page.completionAvailable
                                            ? "  <- " + qsTr("Press Tab to accept") : "")
@@ -3268,8 +3275,12 @@ Page {
                                           + "\n" + qsTr("With:") + " " + page.aiSuggestion
                                         : page.aiSuggestion
                                 font: editor._editor.font
-                                color: page.aiCompletionError.length ? Theme.errorColor : editor.color
+                                color: editor.color
                             }
+                        }
+                        ErrorNotice {
+                            objectName: "aiCompletionErrorNotice"
+                            text: page.aiCompletionError
                         }
                         CompletionKeyFilter {
                             id: completionKeys
@@ -3416,10 +3427,10 @@ Page {
                                 width: parent.width
                                 wrapMode: Text.Wrap
                                 textFormat: Text.PlainText
-                                color: wolframClient.error.length ? Theme.errorColor : editor.color
+                                color: editor.color
                                 font.pixelSize: Theme.fontSizeSmall
-                                text: wolframClient.error.length ? wolframClient.error
-                                      : wolframClient.busy ? qsTr("Waiting for WolframAlpha…")
+                                text: wolframClient.error.length ? ""
+                                      : wolframClient.busy ? qsTr("Waiting for WolframAlphaвЂ¦")
                                       : wolframClient.result
                             }
                             VerticalScrollDecorator {}
@@ -3446,7 +3457,7 @@ Page {
                             running: page.openingSource
                         }
                         Label {
-                            text: qsTr("Opening file…")
+                            text: qsTr("Opening fileвЂ¦")
                             color: Theme.highlightColor
                             horizontalAlignment: Text.AlignHCenter
                         }
@@ -3606,13 +3617,8 @@ Page {
                         visible: opacity > 0
                         Behavior on opacity { NumberAnimation { duration: 250 } }
                     }
-                    Label {
-                        x: Theme.horizontalPageMargin
-                        width: parent.width - 2 * x
-                        wrapMode: Text.Wrap
-                        textFormat: Text.PlainText
-                        color: Theme.errorColor
-                        visible: !page.pythonResultVisible && documentClient.pdfError.length > 0
+                    ErrorNotice {
+                        objectName: "pdfErrorNotice"
                         text: documentClient.pdfError
                     }
                 }
@@ -3699,14 +3705,10 @@ Page {
                     saving: page.compileInProgress && !documentClient.pdfBusy
                     color: page.editorBackground
                 }
-                Label {
+                ErrorNotice {
                     id: pdfLoadError
-                    anchors.centerIn: parent
-                    width: parent.width - 2 * Theme.horizontalPageMargin
-                    wrapMode: Text.Wrap
-                    color: Theme.errorColor
-                    visible: !page.pythonResultVisible && pdfLoader.item !== null && pdfLoader.item.status === PdfDocument.Error
-                    text: qsTr("Unable to display the PDF.")
+                    text: pdfLoader.item !== null && pdfLoader.item.status === PdfDocument.Error
+                          ? qsTr("Unable to display the PDF.") : ""
                 }
                 SilicaFlickable {
                     objectName: "pythonResult"

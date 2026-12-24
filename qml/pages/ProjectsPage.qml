@@ -84,7 +84,10 @@ Page {
         if (!pullRefreshPending || overleafClient.busy || overleafClient.backgroundCookiePending)
             return
         pullRefreshPending = false
-        projectList.PullToRefresh.refreshCompleted(overleafClient.error.length === 0)
+        if (overleafClient.error.length)
+            projectList.PullToRefresh.refreshCompletedCustom("", "")
+        else
+            projectList.PullToRefresh.refreshCompleted(true)
     }
 
     function openCreateProjectDialog() {
@@ -199,6 +202,49 @@ Page {
                                                        : qsTr("Projects")
         maximumHeaderWidth: Theme.dp(180)
 
+        AppBarSpacer {
+            id: projectStatus
+            objectName: "projectsStatus"
+            readonly property bool loading: overleafClient.busy || overleafClient.backgroundCookiePending === true
+            readonly property string caption: loading ? qsTr("Loading") : qsTr("Offline")
+            visible: loading || overleafClient.offline === true
+            fixedWidth: Theme.iconSizeSmall + 3 * Theme.paddingSmall + statusLabel.implicitWidth
+            Accessible.role: Accessible.StaticText
+            Accessible.name: caption
+
+            Row {
+                anchors.centerIn: parent
+                spacing: Theme.paddingSmall
+
+                Item {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Theme.iconSizeSmall
+                    height: width
+
+                    BusyIndicator {
+                        anchors.centerIn: parent
+                        size: BusyIndicatorSize.Small
+                        running: projectStatus.loading && projectStatus.visible
+                        visible: projectStatus.loading
+                    }
+                    Image {
+                        anchors.fill: parent
+                        source: "image://theme/icon-s-wlan-no-signal?" + Theme.secondaryColor
+                        fillMode: Image.PreserveAspectFit
+                        visible: !projectStatus.loading && projectStatus.visible
+                    }
+                }
+                Label {
+                    id: statusLabel
+                    objectName: "projectsStatusLabel"
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: projectStatus.caption
+                    font.pixelSize: Theme.fontSizeExtraSmall
+                    color: Theme.secondaryColor
+                    Accessible.ignored: true
+                }
+            }
+        }
         AppBarButton {
             id: createProjectButton
             objectName: "createProject"
@@ -262,18 +308,6 @@ Page {
         header: Column {
             width: parent.width
             Label {
-                objectName: "projectCreationError"
-                x: Theme.horizontalPageMargin
-                width: parent.width - 2 * x
-                wrapMode: Text.Wrap
-                color: Theme.errorColor
-                visible: text.length > 0
-                text: page.navigationError.length ? page.navigationError
-                      : overleafClient.projectActionError.length ? overleafClient.projectActionError
-                      : overleafClient.projectCreationError.length ? overleafClient.projectCreationError
-                      : overleafClient.error
-            }
-            Label {
                 objectName: "projectCreationBusy"
                 x: Theme.horizontalPageMargin
                 width: parent.width - 2 * x
@@ -290,18 +324,6 @@ Page {
                 text: page.savingLocal ? qsTr("Saving project on the device…")
                       : page.uploadingLocal ? qsTr("Uploading local project…") : page.localMessage
                 visible: text.length > 0
-            }
-            Label {
-                x: Theme.horizontalPageMargin
-                width: parent.width - 2 * x
-                wrapMode: Text.Wrap
-                color: Theme.secondaryColor
-                visible: overleafClient.projectsCached
-                text: overleafClient.offline === true && (overleafClient.busy || overleafClient.backgroundCookiePending)
-                      ? qsTr("Connecting in the background…")
-                      : overleafClient.offline === true ? qsTr("Offline: cached projects may be out of date.")
-                      : overleafClient.busy ? qsTr("Showing cached projects while updating…")
-                                          : qsTr("Showing cached projects. Pull down to refresh.")
             }
         }
         model: {
@@ -376,17 +398,15 @@ Page {
             }
         }
         ViewPlaceholder {
-            objectName: "projectsLoading"
-            enabled: overleafClient.busy && !overleafClient.projectsCached
-            text: qsTr("Loading projects…")
-        }
-        ViewPlaceholder {
-            enabled: !overleafClient.busy && projectList.count === 0
+            enabled: !projectStatus.loading && projectList.count === 0
             text: overleafClient.error.length ? ""
                   : page.showTrash ? qsTr("Trash is empty")
                   : page.showArchived ? qsTr("No archived projects") : qsTr("No projects")
         }
         VerticalScrollDecorator {}
+        ErrorNotice {
+            text: page.navigationError
+        }
         WheelScroll {
             parent: projectList
             flickable: projectList

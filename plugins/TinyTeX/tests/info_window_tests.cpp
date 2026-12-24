@@ -33,6 +33,8 @@ class InfoWindowTests : public QObject
 private slots:
     void layout_data();
     void layout();
+    void backgroundAndHeader_data();
+    void backgroundAndHeader();
 };
 
 void InfoWindowTests::layout_data()
@@ -65,7 +67,7 @@ void InfoWindowTests::layout()
     QVERIFY(page->width() > 0);
     QVERIFY(page->height() > 0);
     QVERIFY(scroll->property("contentHeight").toReal() > 0);
-    for (const char *name : {"description", "details", "instructions"}) {
+    for (const char *name : {"details", "instructions"}) {
         QQuickItem *label = page->findChild<QQuickItem *>(QString::fromLatin1(name));
         QVERIFY(label);
         QVERIFY(label->width() > 0);
@@ -101,6 +103,59 @@ void InfoWindowTests::layout()
     QVERIFY(QMetaObject::invokeMethod(dialog, "accept"));
     QTRY_COMPARE(controller.calls, 1);
     QVERIFY(!page->property("cacheMessage").toString().isEmpty());
+}
+
+void InfoWindowTests::backgroundAndHeader_data()
+{
+    layout_data();
+}
+
+void InfoWindowTests::backgroundAndHeader()
+{
+    QFETCH(QSize, size);
+    QCoreApplication::setApplicationVersion(QStringLiteral("test-version-42"));
+    const QString qml = QString::fromLocal8Bit(qgetenv("ABEDUL_TEST_INFO_QML"));
+    QVERIFY2(!qml.isEmpty(), "ABEDUL_TEST_INFO_QML must point to TinyTeX.qml");
+    QQuickView view;
+    FakeCacheController controller;
+    view.rootContext()->setContextProperty(QStringLiteral("cacheController"), &controller);
+    view.setResizeMode(QQuickView::SizeRootObjectToView);
+    view.resize(size);
+    view.setSource(QUrl::fromLocalFile(qml));
+    QCOMPARE(view.status(), QQuickView::Ready);
+    QQuickItem *page = view.rootObject()->findChild<QQuickItem *>(QStringLiteral("infoPage"));
+    QVERIFY(page);
+    QQuickItem *logo = page->findChild<QQuickItem *>(QStringLiteral("backgroundLogo"));
+    QObject *logoImage = page->findChild<QObject *>(QStringLiteral("backgroundLogoImage"));
+    QVERIFY(logo);
+    QVERIFY(logoImage);
+    QTRY_COMPARE(logoImage->property("status").toInt(), 1);
+    QCOMPARE(logo->width(), qMin(page->width(), page->height()) / 2);
+    QCOMPARE(logo->height(), logo->width());
+    QVERIFY(logo->x() < 0);
+    QVERIFY(logo->y() < 0);
+    QQuickItem *content = page->findChild<QQuickItem *>(QStringLiteral("infoContent"));
+    QQuickItem *scroll = page->findChild<QQuickItem *>(QStringLiteral("infoScroll"));
+    QQuickItem *headerLine = page->findChild<QQuickItem *>(QStringLiteral("headerLine"));
+    QVERIFY(content);
+    QVERIFY(scroll);
+    QVERIFY(headerLine);
+    QCOMPARE(content->parentItem(), logo->parentItem());
+    QVERIFY(scroll->property("contentHeight").toReal() >= content->y() + content->height());
+    QQuickItem *header = page->findChild<QQuickItem *>(QStringLiteral("infoHeader"));
+    QVERIFY(header);
+    QCOMPARE(header->parentItem(), content->parentItem());
+    QCOMPARE(header->y(), qreal(0));
+    const qreal spacing = content->property("spacing").toReal();
+    const qreal headerEnd = header->y() + header->height() + spacing;
+    const qreal previousOffset = qMax(qMax(4 * headerLine->implicitHeight(),
+                                           logo->y() + logo->height() + spacing),
+                                      headerEnd);
+    QVERIFY(qAbs(content->y() - qMax(previousOffset / qreal(1.8), headerEnd)) < 0.1);
+    QVERIFY(header->property("title").toString().contains(QStringLiteral("Abedul")));
+    QQuickItem *details = page->findChild<QQuickItem *>(QStringLiteral("details"));
+    QVERIFY(details);
+    QVERIFY(details->property("text").toString().contains(QCoreApplication::applicationVersion()));
 }
 
 QTEST_MAIN(InfoWindowTests)

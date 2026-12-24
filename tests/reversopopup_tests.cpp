@@ -41,7 +41,7 @@ void ReversoPopupTests::popupAndLanguages()
     QObject *source = object->findChild<QObject *>(QStringLiteral("reversoSourceLanguage"));
     QObject *target = object->findChild<QObject *>(QStringLiteral("reversoTargetLanguage"));
     QObject *input = object->findChild<QObject *>(QStringLiteral("reversoInput"));
-    QObject *result = object->findChild<QObject *>(QStringLiteral("reversoResult"));
+    QObject *result = object->findChild<QObject *>(QStringLiteral("reversoError"));
     QQuickItem *swap = object->findChild<QQuickItem *>(QStringLiteral("reversoSwapLanguages"));
     QQuickItem *inputContainer = object->findChild<QQuickItem *>(QStringLiteral("reversoInputContainer"));
     QQuickItem *submit = object->findChild<QQuickItem *>(QStringLiteral("reversoSubmit"));

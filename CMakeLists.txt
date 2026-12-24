@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.18)
-project(ru.abedul.abedul VERSION 2.1.2 LANGUAGES C CXX)
+project(ru.abedul.abedul VERSION 2.1.3 LANGUAGES C CXX)
 
 set(ABEDUL_PACKAGE_RELEASE "" CACHE STRING "RPM release, supplied by the package build")
 if(ABEDUL_PACKAGE_RELEASE AND NOT ABEDUL_PACKAGE_RELEASE MATCHES "^[0-9]+$")
@@ -247,6 +247,8 @@ add_custom_target(distfiles SOURCES
     qml/pages/DoiInsertDialog.qml
     qml/pages/BibtexIcon.qml
     qml/pages/ReversoPopup.qml
+    qml/pages/ErrorNotice.qml
+    qml/pages/ErrorNotices.js
     qml/pages/ReversoLanguagePicker.qml
     qml/icons/translate.png
     qml/icons/ai.png

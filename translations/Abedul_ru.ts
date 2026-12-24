@@ -1169,16 +1169,8 @@
     <message><source>Save</source><translation>Сохранить</translation></message>
     <message><source>Replace the entire local copy of “%1” with the saved server version? Local changes will be lost. Unsaved Overleaf drafts are not included.</source><translation>Заменить всю локальную копию «%1» сохранённой версией с сервера? Локальные изменения будут потеряны. Несохранённые черновики Overleaf не включаются.</translation></message>
     <message><source>Save the server version of “%1” in Documents? Unsaved Overleaf drafts are not included.</source><translation>Сохранить серверную версию «%1» в «Документах»? Несохранённые черновики Overleaf не включаются.</translation></message>
-    <message>
-        <source>Connecting in the background…</source>
-        <translation>Подключение в фоновом режиме…</translation>
-    </message>
-    <message>
-        <source>Offline: cached projects may be out of date.</source>
-        <translation>Без сети: сохранённый список проектов может быть устаревшим.</translation>
-    </message>
-    <message><source>Showing cached projects while updating…</source><translation>Показаны сохранённые проекты, список обновляется…</translation></message>
-    <message><source>Showing cached projects. Pull down to refresh.</source><translation>Показан кэшированный список проектов. Потяните вниз, чтобы обновить.</translation></message>
+    <message><source>Offline</source><translation>Без сети</translation></message>
+    <message><source>Loading</source><translation>Загрузка</translation></message>
     <message><source>Pull down to refresh projects</source><translation>Потяните вниз, чтобы обновить список проектов</translation></message>
     <message><source>Refresh</source><translation>Обновить</translation></message>
     <message><source>Trash</source><translation>Корзина</translation></message>
@@ -1219,10 +1211,6 @@
     <message>
         <source>Show archived projects</source>
         <translation>Показать архивные проекты</translation>
-    </message>
-    <message>
-        <source>Loading projects…</source>
-        <translation>Загрузка проектов…</translation>
     </message>
     <message>
         <source>No archived projects</source>
@@ -1361,9 +1349,13 @@
     <message><source>Source repository</source><translation>Репозиторий исходного кода</translation></message>
     <message><source>Could not open the link.</source><translation>Не удалось открыть ссылку.</translation></message>
     <message><source>What's new in this version</source><translation>Что нового в этой версии</translation></message>
-    <message><source>- Fixed scrolling in two-pane mode;
-- The TeX Live catalog (about 21 MB) is no longer downloaded on every compilation;</source><translation>- исправлена прокрутка в двухпанельном режиме;
-- каталог TeX Live (около 21 МБ) больше не скачивается при каждой компиляции;</translation></message>
+    <message><source>- fixed the caret position;
+- reduced the TinyTeX plugin package size;
+- slightly updated the design;
+- added error notifications</source><translation>- исправлено положение каретки;
+- уменьшен размер пакета плагина TinyTeX;
+- немного изменён дизайн;
+- добавлены уведомления об ошибках</translation></message>
     <message><source>References and third-party components</source><translation>Использованные материалы и сторонние компоненты</translation></message>
     <message><source>This list also includes components of the separately installed TinyTeX, Typst and Python plugins. License notices are included with the corresponding components.</source><translation>В список также включены компоненты отдельно устанавливаемых плагинов TinyTeX, Typst и Python. Лицензионные уведомления поставляются вместе с соответствующими компонентами.</translation></message>
     <message><source>References and third-party components:</source><translation>Использованные материалы и сторонние компоненты:</translation></message>
@@ -1689,6 +1681,10 @@
     <message><source>Could not retrieve BibTeX (HTTP %1): %2</source><translation>Не удалось получить BibTeX (HTTP %1): %2</translation></message>
     <message><source>Could not connect to the DOI service: %1</source><translation>Не удалось подключиться к сервису DOI: %1</translation></message>
     <message><source>The DOI service did not return a valid BibTeX entry.</source><translation>Сервис DOI не вернул корректную запись BibTeX.</translation></message>
+</context>
+<context>
+    <name>ErrorNotice</name>
+    <message><source>Error</source><translation>Ошибка</translation></message>
 </context>
 <context>
     <name>DoiCompletion</name>

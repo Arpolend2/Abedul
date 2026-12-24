@@ -58,6 +58,7 @@ public:
 signals:
     void motion(const QString &device, int dx, int dy, qint64 timeUs);
     void wheel(const QString &device, int angleDelta);
+    void leftPressed(qint64 monotonicTimeMs);
     void inputDropped();
     void diagnostic(const QString &message);
 

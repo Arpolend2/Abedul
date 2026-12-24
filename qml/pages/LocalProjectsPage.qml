@@ -198,13 +198,8 @@ Page {
         model: page.groupedProjects
         header: Column {
             width: list.width
-            Label {
-                x: Theme.horizontalPageMargin
-                width: parent.width - 2 * x
-                wrapMode: Text.Wrap
-                color: Theme.errorColor
+            ErrorNotice {
                 text: page.navigationError.length ? page.navigationError : localProjects.error
-                visible: text.length > 0
             }
             Label {
                 x: Theme.horizontalPageMargin
@@ -214,13 +209,8 @@ Page {
                 text: page.localMessage
                 visible: text.length > 0
             }
-            Label {
-                x: Theme.horizontalPageMargin
-                width: parent.width - 2 * x
-                wrapMode: Text.Wrap
-                color: Theme.errorColor
+            ErrorNotice {
                 text: typeof tinyTeX !== "undefined" ? tinyTeX.error : ""
-                visible: text.length > 0
             }
             Button {
                 objectName: "retryTinyTeX"
@@ -230,13 +220,8 @@ Page {
                          && !tinyTeX.ready && !tinyTeX.busy
                 onClicked: tinyTeX.probe()
             }
-            Label {
-                x: Theme.horizontalPageMargin
-                width: parent.width - 2 * x
-                wrapMode: Text.Wrap
-                color: Theme.errorColor
+            ErrorNotice {
                 text: typeof typst !== "undefined" ? typst.error : ""
-                visible: text.length > 0
             }
             Button {
                 anchors.horizontalCenter: parent.horizontalCenter

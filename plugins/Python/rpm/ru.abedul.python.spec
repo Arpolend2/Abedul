@@ -3,7 +3,7 @@
 
 Name:       ru.abedul.python
 Summary:    Offline Python plugin for Abedul
-Version:    0.1.0
+Version:    2.1.3
 Release:    5
 License:    GPL-3.0-only and MIT and Python-2.0 and Apache-2.0 and BSD-2-Clause and BSD-3-Clause and Unlicense and 0BSD and Zlib and CC0-1.0 and MIT-CMU and matplotlib and FTL and LGPL-2.1-or-later and (GPL-3.0-or-later WITH GCC-exception-3.1)
 Source0:    %{name}-%{version}.tar.bz2
@@ -34,7 +34,7 @@ Offline Python execution service for Abedul, including NumPy and Matplotlib.
 %autosetup
 
 %build
-%cmake
+%cmake -DABEDUL_PACKAGE_VERSION=%{version}-%{release}
 if [ -f build.ninja ]; then
     %{__ninja}
 else

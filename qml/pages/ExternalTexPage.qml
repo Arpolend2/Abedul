@@ -248,12 +248,7 @@ Page {
                 onTextChanged: page.projectName = text
             }
 
-            Label {
-                x: Theme.horizontalPageMargin
-                width: parent.width - 2 * x
-                wrapMode: Text.Wrap
-                color: Theme.errorColor
-                visible: page.externalError.length > 0
+            ErrorNotice {
                 text: page.externalError
             }
 

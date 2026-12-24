@@ -199,13 +199,8 @@ Page {
                     }
                 }
             }
-            Label {
-                x: Theme.horizontalPageMargin
-                width: parent.width - 2 * x
-                wrapMode: Text.Wrap
-                color: Theme.errorColor
+            ErrorNotice {
                 text: overleafClient.error
-                visible: text.length > 0
             }
         }
         VerticalScrollDecorator {}

@@ -157,11 +157,15 @@ Rectangle {
                 objectName: "aiRequestStatus"
                 x: Theme.horizontalPageMargin
                 width: parent.width - 2 * x
-                visible: client.busy || client.error.length > 0
+                visible: client.busy
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
-                color: client.error.length ? Theme.errorColor : Theme.secondaryColor
-                text: client.error.length ? client.error : qsTr("Waiting for OpenRouter…")
+                color: Theme.secondaryColor
+                text: qsTr("Waiting for OpenRouter…")
+            }
+            ErrorNotice {
+                objectName: "aiRequestError"
+                text: client.error
             }
             Label {
                 x: Theme.horizontalPageMargin
@@ -210,12 +214,7 @@ Rectangle {
                         page.insertError = qsTr("The document changed or cannot be edited. Generate the text again.")
                 }
             }
-            Label {
-                x: Theme.horizontalPageMargin
-                width: parent.width - 2 * x
-                visible: page.insertError.length > 0
-                color: Theme.errorColor
-                wrapMode: Text.Wrap
+            ErrorNotice {
                 text: page.insertError
             }
             Item { width: 1; height: Theme.paddingLarge }

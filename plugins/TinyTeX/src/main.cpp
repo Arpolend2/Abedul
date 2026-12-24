@@ -23,6 +23,7 @@ int main(int argc, char **argv)
     QScopedPointer<QGuiApplication> application(Aurora::Application::application(argc, argv));
     application->setOrganizationName(QStringLiteral("ru.abedul"));
     application->setApplicationName(QStringLiteral("tinytex"));
+    application->setApplicationVersion(QStringLiteral(ABEDUL_TINYTEX_VERSION));
     const bool serviceMode = application->arguments().contains(QStringLiteral("--service"));
 
     qDBusRegisterMetaType<QMap<QString, QByteArray>>();

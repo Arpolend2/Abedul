@@ -6,6 +6,7 @@
 
 #include <QDBusPendingCallWatcher>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -30,6 +31,20 @@ bool isApplicationBinary(const QString &path, const QString &application)
         return false;
     const QString version = path.mid(prefix.size(), path.size() - prefix.size() - suffix.size());
     return !version.isEmpty() && !version.contains(QLatin1Char('/'));
+}
+
+bool isCmSuperFont(const QString &texRoot, const QString &font)
+{
+    if (font.isEmpty())
+        return false;
+    const QString path = QDir(texRoot).filePath(QStringLiteral("texmf-abedul-fonts/cm-super-fonts.list"));
+    const QFileInfo info(path);
+    QFile file(path);
+    if (!info.isFile() || info.isSymLink() || info.size() > 32768 || !file.open(QIODevice::ReadOnly))
+        return false;
+    const QByteArray contents = file.read(32769);
+    return file.error() == QFileDevice::NoError && contents.size() <= 32768
+            && contents.split('\n').contains(font.toLatin1());
 }
 }
 
@@ -261,11 +276,15 @@ void TinyTeXService::compile(const QDBusMessage &request, const QString &root,
         reply(request, false, QByteArray(), QString(), storeError);
         return;
     }
+    const bool cmSuperInstalled = store.installed().contains(TexInstaller::cmSuperRequest());
     auto *job = new CompileJob(this);
     connect(job, &CompileJob::finished, this,
-            [this, job, request, root, files, attempt, verifiedCatalog](
+            [this, job, request, root, files, attempt, verifiedCatalog, cmSuperInstalled](
                     bool ok, const QByteArray &pdf, const QString &log, const QString &error) {
-        const QString missing = job->missingPackageFile();
+        QString missing = job->missingPackageFile();
+        if (!ok && missing.isEmpty() && !cmSuperInstalled
+                && isCmSuperFont(m_texRoot, job->missingType1Font()))
+            missing = TexInstaller::cmSuperRequest();
         const QByteArray sync = job->syncData();
         const QString snapshotSource = job->syncSourceDirectory();
         const QString syncError = job->syncError();

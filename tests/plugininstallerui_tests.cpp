@@ -5,6 +5,7 @@
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
+#include <QQuickRenderControl>
 #include <QQuickWindow>
 #include <QScopedPointer>
 #include <QtTest>
@@ -33,41 +34,53 @@ private slots:
         const int start = text.indexOf("Grid {\n                id: pluginOptions");
         const int end = text.indexOf("\n            Label {\n                objectName: \"pluginDownloadStatus\"", start);
         QVERIFY(start >= 0 && end > start);
-        const QByteArray qml = "import QtQuick 2.0\nimport QtGraphicalEffects 1.0\nimport PluginTest 1.0\n"
+        const QByteArray qml = "import QtQuick 2.0\nimport PluginTest 1.0\n"
                 "Item { id: page; width: 400; height: 800; property var installer: null; "
                 "property string pluginOpenStatus: \"\"; "
-                "function isMasked(item) { return item.layer.enabled && !!item.layer.effect } "
                 + text.mid(start, end - start) + " }";
         QQmlEngine engine;
         engine.addImportPath(QDir(QFileInfo(path).absolutePath()).filePath(QStringLiteral("../../tests")));
         QQmlComponent component(&engine);
         component.setData(qml, QUrl::fromLocalFile(path));
+        QQuickRenderControl renderControl;
+        QQuickWindow layoutWindow(&renderControl);
         QScopedPointer<QObject> object(component.create());
         QVERIFY2(object, qPrintable(component.errorString()));
         auto *page = qobject_cast<QQuickItem *>(object.data());
         auto *grid = object->findChild<QQuickItem *>(QStringLiteral("pluginOptions"));
         QVERIFY(page && grid);
+        page->setParentItem(layoutWindow.contentItem());
+        renderControl.polishItems();
         QTRY_COMPARE(grid->property("columns").toInt(), 1);
         auto *tiny = findItem(grid, QStringLiteral("pluginOption-tinytex"));
         auto *typst = findItem(grid, QStringLiteral("pluginOption-typst"));
         auto *python = findItem(grid, QStringLiteral("pluginOption-python"));
         QVERIFY(tiny && typst && python);
-        for (const QString &id : {QStringLiteral("tinytex"), QStringLiteral("typst"), QStringLiteral("python")}) {
-            QQuickItem *icon = findItem(grid, QStringLiteral("pluginIcon-") + id);
+        for (QQuickItem *card : {tiny, typst, python}) {
+            const QString id = card->objectName().mid(QStringLiteral("pluginOption-").size());
+            QQuickItem *icon = findItem(card, QStringLiteral("pluginIcon-") + id);
             QVERIFY(icon);
             QTRY_COMPARE(icon->property("status").toInt(), 1);
-            QVariant masked;
-            QVERIFY(QMetaObject::invokeMethod(page, "isMasked", Q_RETURN_ARG(QVariant, masked),
-                                               Q_ARG(QVariant, QVariant::fromValue(static_cast<QObject *>(icon)))));
-            QVERIFY(masked.toBool());
+            const qreal width = icon->property("paintedWidth").toReal();
+            const qreal height = icon->property("paintedHeight").toReal();
+            QVERIFY(width > 0 && height > 0);
+            QVERIFY(card == tiny ? width < height : width > 2 * height);
         }
         QVERIFY(tiny->height() > 0 && typst->y() >= tiny->height() && python->y() > typst->y());
-        page->setWidth(3000);
+        page->setSize(QSizeF(920, 600));
+        renderControl.polishItems();
         QTRY_COMPARE(grid->property("columns").toInt(), 3);
         QTRY_VERIFY(tiny->x() < typst->x() && typst->x() < python->x());
         QCOMPARE(tiny->y(), typst->y());
         QCOMPARE(typst->y(), python->y());
         QVERIFY(python->x() + python->width() <= grid->width());
+        for (QQuickItem *card : {tiny, typst, python}) {
+            const QString id = card->objectName().mid(QStringLiteral("pluginOption-").size());
+            QQuickItem *icon = findItem(card, QStringLiteral("pluginIcon-") + id);
+            const QRectF area = icon->mapRectToItem(card, icon->boundingRect());
+            QVERIFY(area.left() >= 0 && area.right() <= card->width());
+            QVERIFY(icon->property("paintedWidth").toReal() <= area.width());
+        }
         if (qEnvironmentVariableIsSet("ABEDUL_GPU_TEST")) {
             page->setWidth(400);
             QQuickWindow window;
@@ -86,7 +99,6 @@ private slots:
                                                                           int(icon->height() / 2)));
             QCOMPARE(corner, QColor(Qt::magenta));
             QVERIFY(center != corner);
-            QVERIFY(center.green() > center.red());
         }
     }
 };

@@ -359,12 +359,10 @@ Item {
                     text: onboarding.currentStep ? onboarding.currentStep.text : ""
                     wrapMode: Text.Wrap
                 }
-                Label {
-                    width: parent.width
-                    visible: onboarding.saveError
-                    color: Theme.errorColor
-                    wrapMode: Text.Wrap
-                    text: qsTr("Could not save your choice. Try again or close without saving; this guide will appear again when you reopen the page.")
+                ErrorNotice {
+                    text: onboarding.saveError
+                          ? qsTr("Could not save your choice. Try again or close without saving; this guide will appear again when you reopen the page.")
+                          : ""
                 }
                 Grid {
                     width: parent.width

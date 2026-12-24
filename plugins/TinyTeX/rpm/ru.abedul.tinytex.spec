@@ -1,6 +1,6 @@
 Name:       ru.abedul.tinytex
 Summary:    Offline TeX service for Abedul
-Version:     0.1.0
+Version:    2.1.3
 Release:    17
 Group:      Qt/Qt
 License:    GPL-3.0-only AND GPL-3.0-or-later AND LicenseRef-TeXLive AND LicenseRef-CMSuper
@@ -46,7 +46,7 @@ Offline compilation service for Abedul, including an ARM64 or armv7hl TeX runtim
 %autosetup
 
 %build
-%cmake -GNinja
+%cmake -GNinja -DABEDUL_PACKAGE_VERSION=%{version}-%{release}
 %ninja_build
 
 %install

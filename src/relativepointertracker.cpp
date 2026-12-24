@@ -13,6 +13,7 @@
 #include <linux/input.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 namespace {
@@ -182,6 +183,8 @@ struct RelativePointerTracker::Device
     int dy;
     RelativeWheelDelta wheel;
     bool hasWheel;
+    bool monotonicClock;
+    qint64 leftPressTimeMs = -1;
     bool dropping;
 };
 
@@ -268,6 +271,11 @@ void RelativePointerTracker::open()
         device->dx = 0;
         device->dy = 0;
         device->hasWheel = hasWheel;
+        const int clockId = CLOCK_MONOTONIC;
+        device->monotonicClock = ioctl(fd, EVIOCSCLOCKID, &clockId) == 0;
+        if (!device->monotonicClock)
+            emit diagnostic(QStringLiteral("relative-pointer clock-error device=%1 error=%2")
+                            .arg(device->key, QString::fromLocal8Bit(strerror(errno))));
         device->dropping = false;
         device->notifier = new QSocketNotifier(fd, QSocketNotifier::Read, this);
         connect(device->notifier, &QSocketNotifier::activated, this, [this, device](int) {
@@ -344,6 +352,7 @@ void RelativePointerTracker::readDevice(Device *device)
                 device->dx = 0;
                 device->dy = 0;
                 device->wheel.take();
+                device->leftPressTimeMs = -1;
                 emit diagnostic(QStringLiteral("relative-pointer overflow device=%1").arg(device->key));
                 emit inputDropped();
                 if (!m_devices.contains(device))
@@ -355,14 +364,24 @@ void RelativePointerTracker::readDevice(Device *device)
             } else if (event.type == EV_REL
                        && (event.code == REL_WHEEL || event.code == HighResolutionWheel)) {
                 device->wheel.add(event.code, event.value);
+            } else if (!device->dropping && device->monotonicClock
+                       && event.type == EV_KEY && event.code == BTN_LEFT && event.value == 1) {
+                device->leftPressTimeMs = qint64(event.time.tv_sec) * 1000 + event.time.tv_usec / 1000;
             } else if (event.type == EV_SYN && event.code == SYN_REPORT) {
                 const int dx = device->dx;
                 const int dy = device->dy;
                 const int wheelDelta = device->wheel.take();
+                const qint64 leftPressTimeMs = device->leftPressTimeMs;
                 const bool dropping = device->dropping;
                 device->dx = 0;
                 device->dy = 0;
+                device->leftPressTimeMs = -1;
                 device->dropping = false;
+                if (leftPressTimeMs >= 0) {
+                    emit leftPressed(leftPressTimeMs);
+                    if (!m_devices.contains(device))
+                        return;
+                }
                 if (!dropping && (dx || dy)) {
                     const qint64 timeUs = qint64(event.time.tv_sec) * 1000000 + event.time.tv_usec;
                     emit motion(device->key, dx, dy, timeUs);

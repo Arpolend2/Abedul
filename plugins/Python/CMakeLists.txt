@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.18)
-project(ru.abedul.python VERSION 0.1.0 LANGUAGES C CXX)
+project(ru.abedul.python VERSION 2.1.3 LANGUAGES C CXX)
+set(ABEDUL_PACKAGE_VERSION "${PROJECT_VERSION}" CACHE STRING "Installed package version")
 set(CMAKE_CXX_STANDARD 11)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -163,6 +164,7 @@ add_executable(${PROJECT_NAME} src/main.cpp src/service.cpp src/service.h)
 add_dependencies(${PROJECT_NAME} python_translations)
 target_link_libraries(${PROJECT_NAME} PRIVATE Qt5::Core Qt5::Gui Qt5::DBus Qt5::Qml Qt5::Quick PkgConfig::AURORA PkgConfig::RUNTIME_MANAGER)
 target_compile_definitions(${PROJECT_NAME} PRIVATE
+    ABEDUL_PYTHON_VERSION="${ABEDUL_PACKAGE_VERSION}"
     PYTHON_EXECUTABLE_PATH="${CMAKE_INSTALL_PREFIX}/libexec/${PROJECT_NAME}/python3.11"
     PYTHON_LAUNCHER_PATH="${CMAKE_INSTALL_PREFIX}/libexec/${PROJECT_NAME}/python-launcher")
 add_executable(python-launcher src/launcher.cpp)
@@ -172,6 +174,7 @@ install(PROGRAMS "${RUNTIME_DIR}/bin/python3.11" DESTINATION "libexec/${PROJECT_
 install(DIRECTORY "${RUNTIME_DIR}/lib/" DESTINATION "share/${PROJECT_NAME}/lib")
 install(DIRECTORY "${RUNTIME_DIR}/licenses/" DESTINATION "share/${PROJECT_NAME}/licenses")
 install(FILES qml/Python.qml DESTINATION "share/${PROJECT_NAME}/qml")
+install(FILES qml/icons/python-background.png DESTINATION "share/${PROJECT_NAME}/qml/icons")
 install(FILES LICENSE README.md DESTINATION "share/${PROJECT_NAME}")
 install(FILES "${RUSSIAN_TRANSLATION}" DESTINATION "share/${PROJECT_NAME}/translations")
 install(FILES package/python/manifest.json DESTINATION "share/common/ru.abedul/python")
@@ -188,6 +191,7 @@ file(WRITE "${CMAKE_BINARY_DIR}/QtCreatorDeployment.txt"
     "${CMAKE_BINARY_DIR}/python-launcher:libexec/${PROJECT_NAME}\n"
     "${RUNTIME_DIR}/bin/python3.11:libexec/${PROJECT_NAME}\n"
     "${CMAKE_SOURCE_DIR}/qml/Python.qml:share/${PROJECT_NAME}/qml\n"
+    "${CMAKE_SOURCE_DIR}/qml/icons/python-background.png:share/${PROJECT_NAME}/qml/icons\n"
     "${CMAKE_SOURCE_DIR}/package/python/manifest.json:share/common/ru.abedul/python\n"
     "${CMAKE_SOURCE_DIR}/ru.abedul.python.desktop:share/applications\n"
     "${CMAKE_SOURCE_DIR}/ru.abedul.python.svg:share/icons/hicolor/scalable/apps\n"

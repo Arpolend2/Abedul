@@ -123,8 +123,12 @@ MouseSelectionMonitor::MouseSelectionMonitor(QObject *parent)
             this, &MouseSelectionMonitor::processRelativeMotion);
     connect(m_relativePointer, &RelativePointerTracker::wheel,
             this, &MouseSelectionMonitor::processRawWheel);
+    connect(m_relativePointer, &RelativePointerTracker::leftPressed, this, [this](qint64 timeMs) {
+        m_rawPressTimeMs = qMax(m_rawPressTimeMs, timeMs);
+    });
     connect(m_relativePointer, &RelativePointerTracker::inputDropped, this, [this]() {
         finishRelativeEstimate(QStringLiteral("input-dropped"));
+        m_rawPressTimeMs = -1;
         m_pendingReports.clear();
         m_lastQtValid = false;
         m_pointerStallTimer.stop();
@@ -166,6 +170,8 @@ QString MouseSelectionMonitor::dragDirection() const { return m_dragDirection; }
 QString MouseSelectionMonitor::touchDiagnostic() const { return m_touchDiagnostic; }
 bool MouseSelectionMonitor::relativePointerEnabled() const { return m_relativePointerEnabled; }
 bool MouseSelectionMonitor::relativePointerActive() const { return m_estimating; }
+bool MouseSelectionMonitor::useTouchCoordinates() const { return m_touchActive && !m_touchFromMouse; }
+QPointF MouseSelectionMonitor::touchPositionInEditor() const { return m_touchEditorPosition; }
 
 void MouseSelectionMonitor::setRelativePointerEnabled(bool enabled)
 {
@@ -187,18 +193,40 @@ void MouseSelectionMonitor::stopRelativePointer()
 
 void MouseSelectionMonitor::updateRelativeTracking()
 {
-    if (m_relativePointerEnabled && m_window && m_window->isActive() && m_pointerFrame) {
+    const bool windowActive = m_window && m_window->isActive();
+    const bool trackRelative = windowActive && m_relativePointerEnabled && m_pointerFrame;
+    const bool trackPress = windowActive && m_selectionArea
+            && m_selectionArea->isEnabled() && m_selectionArea->isVisible();
+    if (trackRelative || trackPress) {
         if (!m_relativePointer->isOpen())
             m_relativePointer->open();
-        return;
+    } else {
+        m_relativePointer->close();
+        m_rawPressTimeMs = -1;
     }
+    if (trackRelative)
+        return;
     m_relativePressCandidate = false;
     m_pointerStallTimer.stop();
     finishRelativeEstimate(QString());
-    m_relativePointer->close();
     m_pendingReports.clear();
     m_lastReportTime.clear();
     m_lastQtValid = false;
+}
+
+bool MouseSelectionMonitor::takeRecentMousePress()
+{
+    // The compositor's touch timestamp can have a different origin from evdev.
+    // Compare a button edge with delivery time and consume it only once.
+    m_relativePointer->readPending();
+    const qint64 pressTimeMs = m_rawPressTimeMs;
+    m_rawPressTimeMs = -1;
+    if (pressTimeMs < 0 || QElapsedTimer::clockType() != QElapsedTimer::MonotonicClock)
+        return false;
+    QElapsedTimer now;
+    now.start();
+    const qint64 ageMs = now.msecsSinceReference() - pressTimeMs;
+    return ageMs >= 0 && ageMs <= 80;
 }
 
 void MouseSelectionMonitor::startRelativeEstimate(const QPointF &scenePosition)
@@ -303,6 +331,8 @@ bool MouseSelectionMonitor::insideFrame(const QPointF &framePosition) const
 
 void MouseSelectionMonitor::processRelativeMotion(const QString &device, int dx, int dy, qint64 timeUs)
 {
+    if (!m_relativePointerEnabled)
+        return;
     qint64 interval = 8000;
     const auto last = m_lastReportTime.constFind(device);
     if (last != m_lastReportTime.constEnd())
@@ -439,6 +469,7 @@ void MouseSelectionMonitor::updateDragDirection(const QPointF &point)
 void MouseSelectionMonitor::cancelContact()
 {
     m_touchActive = false;
+    m_rawPressTimeMs = -1;
     setContactActive(false);
     setDragDirection(QString());
     if (m_selectionArea && m_window && m_window->mouseGrabberItem() == m_selectionArea)
@@ -467,7 +498,16 @@ void MouseSelectionMonitor::setSelectionArea(QQuickItem *area)
 {
     if (m_selectionArea == area)
         return;
+    if (m_selectionArea) {
+        disconnect(m_selectionArea, &QQuickItem::enabledChanged, this, &MouseSelectionMonitor::updateRelativeTracking);
+        disconnect(m_selectionArea, &QQuickItem::visibleChanged, this, &MouseSelectionMonitor::updateRelativeTracking);
+    }
     m_selectionArea = area;
+    if (m_selectionArea) {
+        connect(m_selectionArea, &QQuickItem::enabledChanged, this, &MouseSelectionMonitor::updateRelativeTracking);
+        connect(m_selectionArea, &QQuickItem::visibleChanged, this, &MouseSelectionMonitor::updateRelativeTracking);
+    }
+    updateRelativeTracking();
     emit selectionAreaChanged();
 }
 
@@ -604,6 +644,8 @@ bool MouseSelectionMonitor::eventFilter(QObject *watched, QEvent *event)
     }
     if (event->type() == QEvent::TouchBegin) {
         const QTouchEvent *touch = static_cast<QTouchEvent *>(event);
+        if (!touch->touchPoints().isEmpty())
+            m_touchEditorPosition = m_target->mapFromScene(touch->touchPoints().first().pos());
         finishRelativeEstimate(QString());
         m_lastQtValid = false;
         m_relativePressCandidate = m_relativePointerEnabled && m_window->isActive()
@@ -613,6 +655,8 @@ bool MouseSelectionMonitor::eventFilter(QObject *watched, QEvent *event)
             m_relativeQtAnchor = m_relativePressStart;
             startRelativeEstimate(m_relativeQtAnchor);
         }
+        const bool recentMousePress = takeRecentMousePress();
+        m_touchFromMouse = recentMousePress && touch->touchPoints().size() == 1;
         m_touchActive = true;
         setContactActive(!touch->touchPoints().isEmpty()
                          && containsPoint(touch->touchPoints().first().pos()));
@@ -623,6 +667,8 @@ bool MouseSelectionMonitor::eventFilter(QObject *watched, QEvent *event)
         }
     } else if (event->type() == QEvent::TouchUpdate && m_touchActive) {
         const QTouchEvent *touch = static_cast<QTouchEvent *>(event);
+        if (touch->touchPoints().size() == 1)
+            m_touchEditorPosition = m_target->mapFromScene(touch->touchPoints().first().pos());
         if (touch->touchPoints().size() != 1
                 || QLineF(touch->touchPoints().first().pos(), m_relativePressStart).length()
                    >= QGuiApplication::styleHints()->startDragDistance()) {
@@ -635,6 +681,9 @@ bool MouseSelectionMonitor::eventFilter(QObject *watched, QEvent *event)
             setDragDirection(QStringLiteral("scroll"));
     } else if (event->type() == QEvent::TouchEnd) {
         const QTouchEvent *touch = static_cast<QTouchEvent *>(event);
+        // Keep the position through the synthesized mouse release, which Qt Quick delivers next.
+        if (touch->touchPoints().size() == 1)
+            m_touchEditorPosition = m_target->mapFromScene(touch->touchPoints().first().pos());
         if (m_relativePressCandidate && touch->touchPoints().size() == 1
                 && QLineF(touch->touchPoints().first().pos(), m_relativePressStart).length()
                    < QGuiApplication::styleHints()->startDragDistance()) {
@@ -668,6 +717,8 @@ bool MouseSelectionMonitor::eventFilter(QObject *watched, QEvent *event)
                 m_relativeQtAnchor = m_relativePressStart;
                 startRelativeEstimate(m_relativeQtAnchor);
             }
+            if (mouse->button() == Qt::LeftButton)
+                takeRecentMousePress();
             setContactActive(containsPoint(mouse->localPos()));
             if (m_contactActive) {
                 m_contactStart = mouse->localPos();

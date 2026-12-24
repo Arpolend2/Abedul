@@ -171,13 +171,16 @@ Rectangle {
             Text {
                 objectName: "reversoResult"
                 width: parent.width
-                visible: root.submitted
+                visible: root.submitted && reverso.busy
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
                 color: root.textColor
                 font.pixelSize: Theme.fontSizeSmall
-                text: (reverso.busy ? qsTr("Waiting for Reverso…") : "")
-                      + (reverso.busy && reverso.error.length ? "\n" : "") + reverso.error
+                text: reverso.busy ? qsTr("Waiting for Reverso…") : ""
+            }
+            ErrorNotice {
+                objectName: "reversoError"
+                text: root.submitted ? reverso.error : ""
             }
             Text {
                 width: parent.width
