@@ -8,16 +8,15 @@ An independent native Overleaf client for Aurora OS.
   <img src="docs/images/abedul-cover.png" width="32%" alt="Desktop cover with code, PDF thumbnail and quick actions">
 </p>
 
-- Sign in to Overleaf Cloud or a self-hosted server, create projects, browse their folders, and upload multiple files, rename or delete files.
-- Save and compile LaTeX with a PDF preview and two-way SyncTeX navigation.
-- Choose the editor layout in Settings: Focused (shows the editor and PDF on separate pages) and Two-pane (shows them side by side in landscape, with an option to place the PDF on the right or left).
-- Use Ctrl+S to save and compile, Ctrl+Y to redo an editor change, or Ctrl++ / Ctrl+- and Ctrl+mouse wheel to zoom the editor or PDF.
-- Open Reverso from the editor toolbar to translate text and view usage examples. Choose the languages in the popup. Ctrl+R translates selected plain text, or the word at the cursor when nothing is selected, in the reverse direction and shows the result near the cursor.
-- Press Ctrl+W while the cursor is inside LaTeX math (`$...$`, `\(...\)`, `\[...\]`, `$$...$$`, or a supported equation environment) to query it via WolframAlpha. Labels and comments are removed from equation environments. Results appear in a compact popup beside the cursor. The calculator icon in the editor toolbar also opens a field for entering a formula separately.
-- Local LaTeX hints appear as you type commands; press Tab to accept them. On their own line, `\eqn`, `\equ`, `\tab`, `\fig`, `\lstlisting` and `\lstpython` expand into blocks; the last inserts a Python-configured listing.
-- Python files offer local keyword, builtin and document-identifier completions. Tab accepts the hint; on their own line, `def`, `class`, `for` and `ifmain` expand into snippets.
-- Invite collaborators, manage their access and pending invitations, and view project history, comments and chat where the server supports them. Sharing management requires project administrator access. Pull down to refresh the project list, project files, main-document list and collaboration pages.
-- The Sci-Hub toolbar button opens a DOI or article URL in the external browser. Its full HTTPS base address can be changed in Settings.
+- sign in to overleaf.com or custom server, create projects, manage files, share and review changes;
+- two-way SyncTeX navigation;
+- two editor layouts: Focused (editor and PDF on separate pages) and Two-pane (side by side in landscape, with PDF on the right or left);
+- use all the common keyboard shortcuts like Ctrl+S to save and compile, Ctrl+Z / Ctrl+Y to undo and redo, or Ctrl++ / Ctrl+- and Ctrl+mouse wheel to zoom;
+- Reverso in the editor toolbar for text translation and usage examples, use the AppBar button or press Ctrl+R in the editor;
+- WolframAlpha queries directly inside LaTeX math, press Ctrl+W while the cursor is inside`$...$`, `\(...\)`, `\[...\]`, `$$...$$`, etc;
+- local LaTeX hints as you type commands, press Tab to accept them;
+- on their own line, `\eqn`, `\equ`, `\tab`, `\fig`, `\lstlisting` and `\lstpython` expand into blocks;
+- Sci-Hub toolbar button because science must be free🏴‍☠️
 
 ## Build
 
