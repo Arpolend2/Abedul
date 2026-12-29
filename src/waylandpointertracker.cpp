@@ -5,7 +5,6 @@
 #include <QGuiApplication>
 #include <QQuickWindow>
 #include <qpa/qplatformnativeinterface.h>
-#include <private/qhighdpiscaling_p.h>
 
 #include <cstring>
 
@@ -191,7 +190,7 @@ void WaylandPointerTracker::updatePosition(Seat *seat, wl_fixed_t x, wl_fixed_t 
     if (!isWindowSurface(seat->surface))
         return;
     const QPointF surfacePosition(wl_fixed_to_double(x), wl_fixed_to_double(y));
-    const QPointF logicalPosition = QHighDpi::fromNativeLocalPosition(surfacePosition, m_window.data());
+    const QPointF logicalPosition = surfacePosition / m_window->devicePixelRatio();
     const QMargins margins = m_window->frameMargins();
     emit positionChanged(logicalPosition.x() - margins.left(), logicalPosition.y() - margins.top());
 }

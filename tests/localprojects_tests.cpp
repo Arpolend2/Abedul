@@ -6,6 +6,7 @@
 #include <QQmlEngine>
 #include <QUrl>
 #include <QTemporaryDir>
+#include <QtEndian>
 #include <QtGui/private/qzipwriter_p.h>
 
 #include "localprojects.h"
@@ -707,6 +708,34 @@ void LocalProjectsTests::importsServerProjectSafely()
     QCOMPARE(projects.projectDraftId(QStringLiteral("Paper (2)")), importedId);
     QVERIFY(saved.open(QIODevice::ReadOnly));
     QCOMPARE(saved.readAll(), QByteArray("updated"));
+    saved.close();
+    {
+        QZipWriter zip(archivePath);
+        zip.addFile(QStringLiteral("main.tex"), QByteArray("corrupt"));
+        zip.close();
+        QCOMPARE(zip.status(), QZipWriter::NoError);
+    }
+    QFile corruptArchive(archivePath);
+    QVERIFY(corruptArchive.open(QIODevice::ReadOnly));
+    QByteArray bytes = corruptArchive.readAll();
+    corruptArchive.close();
+    const int localHeaderOffset = bytes.indexOf(QByteArray("PK\003\004", 4));
+    QVERIFY(localHeaderOffset >= 0 && localHeaderOffset + 30 <= bytes.size());
+    const uchar *localHeader = reinterpret_cast<const uchar *>(bytes.constData() + localHeaderOffset);
+    const quint16 nameLength = qFromLittleEndian<quint16>(localHeader + 26);
+    const quint16 extraLength = qFromLittleEndian<quint16>(localHeader + 28);
+    const int dataOffset = localHeaderOffset + 30 + nameLength + extraLength;
+    QVERIFY(dataOffset < bytes.size());
+    bytes[dataOffset] = char(bytes.at(dataOffset) ^ 0x01);
+    QVERIFY(corruptArchive.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QCOMPARE(corruptArchive.write(bytes), qint64(bytes.size()));
+    QVERIFY(corruptArchive.flush());
+    corruptArchive.close();
+    QVERIFY(!projects.importServerArchive(server, user, id, QStringLiteral("Renamed"),
+                                          archivePath, true));
+    QVERIFY(saved.open(QIODevice::ReadOnly));
+    QCOMPARE(saved.readAll(), QByteArray("updated"));
+    saved.close();
 }
 
 void LocalProjectsTests::snapshotsLinkedCopiesWithoutFollowingChanges()

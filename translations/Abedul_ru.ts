@@ -418,6 +418,8 @@
     <message><source>Search is case-sensitive and applies to the current file.</source><translation>Поиск учитывает регистр и выполняется в текущем файле.</translation></message>
     <message><source>Compile</source><translation>Компилировать</translation></message>
     <message><source>Files</source><translation>Файлы</translation></message>
+    <message><source>Code</source><translation>Код</translation></message>
+    <message><source>Open PDF preview</source><translation>Открыть предпросмотр PDF</translation></message>
     <message><source>More</source><translation>Ещё</translation></message>
     <message><source>Keyboard shortcuts</source><translation>Сочетания клавиш</translation></message>
     <message><source>Ctrl+S: Save and compile</source><translation>Ctrl+S: Сохранить и скомпилировать</translation></message>
@@ -1276,7 +1278,7 @@
     <name>PluginInstaller</name>
     <message><source>The download timed out.</source><translation>Время ожидания загрузки истекло.</translation></message>
     <message><source>This build has no supported package identity or architecture.</source><translation>В этой сборке не определена поддерживаемая версия пакета или архитектура.</translation></message>
-    <message><source>Checking the matching GitHub release…</source><translation>Поиск соответствующего релиза на GitHub…</translation></message>
+    <message><source>Checking the latest plugin release on GitHub…</source><translation>Поиск последнего релиза плагина на GitHub…</translation></message>
     <message><source>The release returned an unsafe or excessive redirect.</source><translation>Релиз вернул небезопасное перенаправление или слишком много перенаправлений.</translation></message>
     <message><source>Release metadata is too large.</source><translation>Метаданные релиза слишком велики.</translation></message>
     <message><source>The package is too large or could not be saved.</source><translation>Пакет слишком велик или его не удалось сохранить.</translation></message>
@@ -1285,7 +1287,10 @@
     <message><source>Could not save the verified package.</source><translation>Не удалось сохранить проверенный пакет.</translation></message>
     <message><source>Package downloaded and verified. Open it to install.</source><translation>Пакет загружен и проверен. Откройте его для установки.</translation></message>
     <message><source>GitHub returned incomplete or invalid release metadata.</source><translation>GitHub вернул неполные или некорректные метаданные релиза.</translation></message>
-    <message><source>No unique matching app and plugin packages exist in this release (%1).</source><translation>В этом релизе нет единственных соответствующих пакетов приложения и плагина (%1).</translation></message>
+    <message><source>No unique matching plugin package exists in this release (%1).</source><translation>В этом релизе нет единственного соответствующего пакета плагина (%1).</translation></message>
+    <message><source>No published release was found for this plugin.</source><translation>Опубликованный релиз этого плагина не найден.</translation></message>
+    <message><source>Could not identify a unique latest plugin release.</source><translation>Не удалось однозначно определить последний релиз плагина.</translation></message>
+    <message><source>There are too many GitHub releases to check.</source><translation>Слишком много релизов GitHub для проверки.</translation></message>
     <message><source>The plugin package has missing or invalid integrity metadata.</source><translation>В метаданных пакета отсутствуют или некорректны данные проверки целостности.</translation></message>
     <message><source>The Downloads folder is unavailable.</source><translation>Папка «Загрузки» недоступна.</translation></message>
     <message><source>Could not write to the Downloads folder.</source><translation>Не удалось записать файл в папку «Загрузки».</translation></message>
@@ -1349,13 +1354,9 @@
     <message><source>Source repository</source><translation>Репозиторий исходного кода</translation></message>
     <message><source>Could not open the link.</source><translation>Не удалось открыть ссылку.</translation></message>
     <message><source>What's new in this version</source><translation>Что нового в этой версии</translation></message>
-    <message><source>- fixed the caret position;
-- reduced the TinyTeX plugin package size;
-- slightly updated the design;
-- added error notifications</source><translation>- исправлено положение каретки;
-- уменьшен размер пакета плагина TinyTeX;
-- немного изменён дизайн;
-- добавлены уведомления об ошибках</translation></message>
+    <message><source>- interface fixes;
+- new plugin download mechanism</source><translation>- исправления интерфейса;
+- новый механизм загрузки плагинов</translation></message>
     <message><source>References and third-party components</source><translation>Использованные материалы и сторонние компоненты</translation></message>
     <message><source>This list also includes components of the separately installed TinyTeX, Typst and Python plugins. License notices are included with the corresponding components.</source><translation>В список также включены компоненты отдельно устанавливаемых плагинов TinyTeX, Typst и Python. Лицензионные уведомления поставляются вместе с соответствующими компонентами.</translation></message>
     <message><source>References and third-party components:</source><translation>Использованные материалы и сторонние компоненты:</translation></message>

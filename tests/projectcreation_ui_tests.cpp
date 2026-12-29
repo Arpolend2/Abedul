@@ -1,4 +1,5 @@
 #include <QGuiApplication>
+#include <QColor>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -151,6 +152,11 @@ ApplicationWindow {
     auto *appBar = filesPage->findChild<QQuickItem *>(cloud ? QStringLiteral("projectFilesAppBar")
                                                            : QStringLiteral("localFilesAppBar"));
     QVERIFY(appBar);
+    QCOMPARE(appBar->property("background").toBool(), false);
+    auto *appBarBackground = filesPage->findChild<QQuickItem *>(QStringLiteral("filesAppBarBackground"));
+    QVERIFY(appBarBackground);
+    QCOMPARE(appBarBackground->opacity(), 1.0);
+    QCOMPARE(appBarBackground->property("color").value<QColor>().alpha(), 255);
     QCOMPARE(appBar->property("headerText").toString(), QStringLiteral("Project"));
     const QString longName = QStringLiteral("A project with a long name that must leave the file actions accessible");
     QVERIFY(filesPage->setProperty("projectName", longName));

@@ -46,16 +46,19 @@ Page {
     property string doiNotice: ""
     property bool largeScreen: Screen.sizeCategory >= Screen.Large
     readonly property bool wideTablet: largeScreen && width > height
-    readonly property real editorToolbarMargins: {
-        // The AppBar can shrink its title; its current title width is not a fixed margin.
-        var sideMargin = editorAppBar._landscape && !Screen._isTablet
-                         ? Theme.horizontalPageMargin : Theme.dp(4)
-        return editorAppBar._leftCutoutInset + sideMargin
-                + Math.max(editorAppBar._rightCutoutInset + Theme.dp(4), sideMargin)
-    }
+    readonly property real editorToolbarSideMargin: editorAppBar._landscape && !Screen._isTablet
+                                                     ? Theme.horizontalPageMargin : Theme.dp(4)
+    readonly property real editorToolbarLeftMargin: editorAppBar._leftCutoutInset
+                                                    + editorToolbarSideMargin
+    readonly property real editorToolbarRightMargin: overleafClient.twoPaneLayout
+        ? Math.max(editorAppBar._rightCutoutInset + Theme.dp(4), editorToolbarSideMargin)
+        : Math.max(editorAppBar._rightCutoutInset,
+                   page.forwardNavigation ? Theme.iconSizeSmall : 0)
+    readonly property real editorToolbarMargins: editorToolbarLeftMargin + editorToolbarRightMargin
     readonly property bool compactToolbarLabels: editorAppBarScroller.width
         < editorToolbarMargins + 2 * Theme.dp(72) + 2 * Theme.horizontalPageMargin
           + filesLabelMetrics.width + moreLabelMetrics.width
+          + (focusedPdfPreviewAction.visible ? focusedPdfPreviewAction.implicitWidth : 0)
     property TextMetrics filesLabelMetrics: TextMetrics {
         text: qsTr("Files")
         font.family: Theme.fontFamily
@@ -86,7 +89,10 @@ Page {
             { item: compileAction, available: true }
         ]
         var hidden = overleafClient.hiddenEditorActions
-        var available = editorAppBarScroller.width - page.editorToolbarMargins - filesAction.implicitWidth
+        var pdfPreviewWidth = focusedPdfPreviewAction.visible
+                              ? focusedPdfPreviewAction.implicitWidth : 0
+        var available = editorAppBarScroller.width - page.editorToolbarMargins
+                        - filesAction.implicitWidth - pdfPreviewWidth
         var candidates = []
         var required = 0
         var hasHidden = false
@@ -819,9 +825,46 @@ Page {
                 id: pdfPageAppBar
                 objectName: "pdfPageAppBar"
                 width: parent.width
-                headerText: page.projectName
+                headerText: overleafClient.twoPaneLayout ? page.projectName : ""
                 maximumHeaderWidth: Theme.dp(360)
 
+                AppBarSpacer {
+                    fixedWidth: Math.max(0, Theme.iconSizeSmall - pdfPageAppBar._cursorStartX)
+                    visible: !overleafClient.twoPaneLayout && separatePdfPage.backNavigation && fixedWidth > 0
+                }
+                AppBarButton {
+                    id: pdfPageCode
+                    objectName: "pdfPageCode"
+                    text: ""
+                    preferredWidth: Theme.dp(104)
+                    context: qsTr("Code")
+                    Accessible.name: qsTr("Code")
+                    visible: !overleafClient.twoPaneLayout
+                    onClicked: pageStack.navigateBack()
+
+                    Row {
+                        objectName: "pdfPageCodeContent"
+                        anchors.centerIn: parent
+                        spacing: Theme.paddingSmall
+                        Label {
+                            objectName: "pdfPageCodeGlyph"
+                            text: "</>"
+                            font.bold: true
+                            font.pixelSize: Theme.fontSizeSmall
+                            color: pdfPageCode.down || pdfPageCode.highlighted
+                                   || pdfPageCode._highlightedByAppBar
+                                   ? pdfPageCode.highlightColor : pdfPageCode.color
+                        }
+                        Label {
+                            objectName: "pdfPageCodeText"
+                            text: qsTr("Code")
+                            font.pixelSize: Theme.fontSizeSmall
+                            color: pdfPageCode.down || pdfPageCode.highlighted
+                                   || pdfPageCode._highlightedByAppBar
+                                   ? pdfPageCode.highlightColor : pdfPageCode.color
+                        }
+                    }
+                }
                 AppBarSpacer {
                     objectName: "pdfPageActionsSpacer"
                     fixedWidth: 0
@@ -1867,7 +1910,7 @@ Page {
         id: editorAppBarScroller
         objectName: "editorAppBarScroller"
         anchors.top: parent.top
-        width: Math.max(0, parent.width - (page.forwardNavigation ? Theme.pageStackIndicatorWidth : 0))
+        width: parent.width
         height: editorAppBar.height
         z: Theme.ZOrderHeader
         clip: true
@@ -1977,6 +2020,13 @@ Page {
                 VerticalScrollDecorator {}
             }
         }
+    }
+
+    Binding {
+        target: focusedPdfPreviewAction.parent
+        property: "anchors.rightMargin"
+        value: page.editorToolbarRightMargin
+        when: !overleafClient.twoPaneLayout
     }
 
     AppBar {
@@ -2399,6 +2449,27 @@ Page {
             icon.source: "image://theme/icon-splus-setting"
             visible: page.editorActionOnToolbar(objectName)
             onClicked: pageStack.push(Qt.resolvedUrl("SettingsPage.qml"))
+        }
+        AppBarButton {
+            id: focusedPdfPreviewAction
+            objectName: "editorPdfPreviewAction"
+            preferredWidth: Theme.dp(72)
+            context: qsTr("Open PDF preview")
+            Accessible.name: context
+            visible: !overleafClient.twoPaneLayout
+            enabled: page.forwardNavigation
+            onClicked: pageStack.navigateForward()
+
+            Label {
+                objectName: "editorPdfPreviewGlyph"
+                anchors.centerIn: parent
+                text: "PDF"
+                font.bold: true
+                font.pixelSize: Theme.fontSizeSmall
+                color: focusedPdfPreviewAction.down || focusedPdfPreviewAction.highlighted
+                       || focusedPdfPreviewAction._highlightedByAppBar
+                       ? focusedPdfPreviewAction.highlightColor : focusedPdfPreviewAction.color
+            }
         }
     }
 

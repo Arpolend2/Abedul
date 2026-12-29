@@ -585,7 +585,7 @@ Page {
         objectName: "projectFilesAppBar"
         parent: appBarScroll.contentItem
         width: appBarScroll.contentWidth
-        background: true
+        background: false
         monochrome: true
         visible: overleafClient.offline !== true
         headerText: page.projectName

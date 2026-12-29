@@ -69,8 +69,7 @@ int main(int argc, char **argv)
             ? QStringLiteral("aarch64")
             : cpu == QStringLiteral("arm") || cpu == QStringLiteral("armv7l")
               ? QStringLiteral("armv7hl") : QString();
-    PluginInstaller pluginInstaller(QStringLiteral(ABEDUL_VERSION),
-                                    QStringLiteral(ABEDUL_PACKAGE_RELEASE), packageArch);
+    PluginInstaller pluginInstaller(packageArch);
     LocalProjectClient localProjectClient(&localProjects, &tinyTeX);
     localProjectClient.setTypstClient(&typst);
     OpenRequestQueue openRequests;

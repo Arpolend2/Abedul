@@ -193,10 +193,27 @@ Page {
         interval: 250
         onTriggered: page.finishPullRefreshIfIdle()
     }
-
     AppBar {
         id: projectsAppBar
         objectName: "projectsAppBar"
+        property bool actionsMeasured: false
+        readonly property bool compactActions: {
+            var requiredWidth = 2 * Theme.horizontalPageMargin
+            if (createProjectButton.visible)
+                requiredWidth += createProjectButton.labeledWidth
+            if (archiveButton.visible)
+                requiredWidth += archiveButton.labeledWidth
+            if (trashButton.visible)
+                requiredWidth += trashButton.labeledWidth
+            if (serverButton.visible)
+                requiredWidth += serverButton.labeledWidth
+            if (settingsButton.visible)
+                requiredWidth += settingsButton.labeledWidth
+            if (projectStatus.visible)
+                requiredWidth += projectStatus.fixedWidth
+            return actionsMeasured && requiredWidth > width
+        }
+        Component.onCompleted: projectsAppBarMeasurementTimer.start()
         headerText: page.showTrash ? qsTr("Trash")
                                    : page.showArchived ? qsTr("Archived projects")
                                                        : qsTr("Projects")
@@ -248,52 +265,86 @@ Page {
         AppBarButton {
             id: createProjectButton
             objectName: "createProject"
-            text: qsTr("New project")
+            property real labeledWidth: 0
+            text: projectsAppBar.compactActions ? "" : qsTr("New project")
+            context: qsTr("New project")
+            Accessible.name: qsTr("New project")
             icon.source: "image://theme/icon-m-add"
             layoutDirection: Qt.LeftToRight
             visible: !page.showArchived && !page.showTrash
             enabled: overleafClient.authenticated && overleafClient.offline !== true && !overleafClient.busy
                      && !overleafClient.projectCreationBusy
+            Component.onCompleted: labeledWidth = implicitWidth
+            onImplicitWidthChanged: if (!projectsAppBar.compactActions) labeledWidth = implicitWidth
             onClicked: page.openCreateProjectDialog()
         }
         AppBarButton {
             id: archiveButton
             objectName: "showArchived"
-            text: page.showArchived ? qsTr("Projects") : qsTr("Archive")
+            property real labeledWidth: 0
+            text: projectsAppBar.compactActions ? "" : page.showArchived ? qsTr("Projects") : qsTr("Archive")
+            context: page.showArchived ? qsTr("Projects") : qsTr("Archive")
+            Accessible.name: context
             icon.source: "image://theme/icon-m-file-archive-folder"
             layoutDirection: Qt.LeftToRight
             visible: !page.showTrash
+            Component.onCompleted: labeledWidth = implicitWidth
+            onImplicitWidthChanged: if (!projectsAppBar.compactActions) labeledWidth = implicitWidth
             onClicked: page.showArchived = !page.showArchived
         }
         AppBarButton {
             id: trashButton
             objectName: "showTrash"
-            text: page.showTrash ? qsTr("Projects") : qsTr("Trash")
+            property real labeledWidth: 0
+            text: projectsAppBar.compactActions ? "" : page.showTrash ? qsTr("Projects") : qsTr("Trash")
+            context: page.showTrash ? qsTr("Projects") : qsTr("Trash")
+            Accessible.name: context
             icon.source: page.showTrash ? "image://theme/icon-m-file-folder"
                                          : "image://theme/icon-m-delete"
             layoutDirection: Qt.LeftToRight
+            Component.onCompleted: labeledWidth = implicitWidth
+            onImplicitWidthChanged: if (!projectsAppBar.compactActions) labeledWidth = implicitWidth
             onClicked: {
                 page.showTrash = !page.showTrash
                 page.showArchived = false
             }
         }
         AppBarButton {
+            id: serverButton
             objectName: "changeServer"
-            text: qsTr("Server")
+            property real labeledWidth: 0
+            text: projectsAppBar.compactActions ? "" : qsTr("Server")
+            context: qsTr("Server")
+            Accessible.name: qsTr("Server")
             icon.source: "image://theme/icon-m-lan"
             layoutDirection: Qt.LeftToRight
             enabled: !overleafClient.busy
+            Component.onCompleted: labeledWidth = implicitWidth
+            onImplicitWidthChanged: if (!projectsAppBar.compactActions) labeledWidth = implicitWidth
             onClicked: pageStack.pop()
         }
         AppBarButton {
             id: settingsButton
             objectName: "projectSettings"
-            text: qsTr("Settings")
+            property real labeledWidth: 0
+            text: projectsAppBar.compactActions ? "" : qsTr("Settings")
+            context: qsTr("Settings")
+            Accessible.name: qsTr("Settings")
             icon.source: "image://theme/icon-splus-setting"
             layoutDirection: Qt.LeftToRight
+            Component.onCompleted: labeledWidth = implicitWidth
+            onImplicitWidthChanged: if (!projectsAppBar.compactActions) labeledWidth = implicitWidth
             onClicked: pageStack.push(Qt.resolvedUrl("SettingsPage.qml"))
         }
     }
+
+    Timer {
+        id: projectsAppBarMeasurementTimer
+        interval: 0
+        onTriggered: projectsAppBar.actionsMeasured = true
+    }
+
+    SeasonalBirches { active: page.status === PageStatus.Active }
 
     SilicaListView {
         id: projectList

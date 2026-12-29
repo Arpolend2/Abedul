@@ -18,7 +18,6 @@
 #include <QSet>
 #include <QVector>
 #include <QtEndian>
-#include <QtGui/private/qzipreader_p.h>
 #include <zlib.h>
 
 namespace {
@@ -235,10 +234,23 @@ QString localTreeFingerprint(const QString &path, QVariantList *entries, const Q
     return QString::fromLatin1(hash.result().toHex());
 }
 
-bool validZipDirectory(const QString &path, int *entryCount)
+struct ZipEntry
 {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly) || file.size() < 22)
+    QString path;
+    bool isDir = false;
+    bool isSymLink = false;
+    bool isFile = false;
+    quint16 method = 0;
+    quint32 crc = 0;
+    quint32 compressedSize = 0;
+    quint32 size = 0;
+    qint64 dataOffset = 0;
+};
+
+bool readZipDirectory(QFile &file, QVector<ZipEntry> *entries)
+{
+    entries->clear();
+    if (file.size() < 22)
         return false;
     const qint64 tailSize = qMin(file.size(), qint64(65557));
     if (!file.seek(file.size() - tailSize))
@@ -264,10 +276,187 @@ bool validZipDirectory(const QString &path, int *entryCount)
                 || directorySize == 0xffffffff || directoryOffset == 0xffffffff
                 || quint64(directoryOffset) + directorySize != quint64(recordOffset))
             return false;
-        *entryCount = totalEntries;
-        return true;
+        if (totalEntries > maxEntries || !file.seek(directoryOffset))
+            return false;
+
+        const qint64 directoryEnd = qint64(directoryOffset) + directorySize;
+        entries->reserve(totalEntries);
+        for (quint16 index = 0; index < totalEntries; ++index) {
+            if (file.pos() > directoryEnd - 46)
+                return false;
+            const QByteArray header = file.read(46);
+            if (header.size() != 46)
+                return false;
+            const uchar *central = reinterpret_cast<const uchar *>(header.constData());
+            if (qFromLittleEndian<quint32>(central) != 0x02014b50)
+                return false;
+
+            const quint16 madeBy = qFromLittleEndian<quint16>(central + 4);
+            const quint16 flags = qFromLittleEndian<quint16>(central + 8);
+            const quint16 method = qFromLittleEndian<quint16>(central + 10);
+            const quint32 crc = qFromLittleEndian<quint32>(central + 16);
+            const quint32 compressedSize = qFromLittleEndian<quint32>(central + 20);
+            const quint32 size = qFromLittleEndian<quint32>(central + 24);
+            const quint16 nameLength = qFromLittleEndian<quint16>(central + 28);
+            const quint16 extraLength = qFromLittleEndian<quint16>(central + 30);
+            const quint16 commentLength = qFromLittleEndian<quint16>(central + 32);
+            const quint16 startDisk = qFromLittleEndian<quint16>(central + 34);
+            const quint32 externalAttributes = qFromLittleEndian<quint32>(central + 38);
+            const quint32 localHeaderOffset = qFromLittleEndian<quint32>(central + 42);
+            const qint64 recordEnd = file.pos() + nameLength + extraLength + commentLength;
+            if (recordEnd > directoryEnd || !nameLength || startDisk
+                    || compressedSize == 0xffffffff || size == 0xffffffff
+                    || localHeaderOffset == 0xffffffff || (flags & ~quint16(0x080e))
+                    || (method != 0 && method != 8) || (method == 0 && (flags & 0x0006)))
+                return false;
+
+            const QByteArray encodedPath = file.read(nameLength);
+            if (encodedPath.size() != nameLength)
+                return false;
+            const QString path = QString::fromUtf8(encodedPath.constData(), encodedPath.size());
+            if (path.toUtf8() != encodedPath)
+                return false;
+
+            const quint8 hostSystem = quint8(madeBy >> 8);
+            const quint16 unixType = quint16(externalAttributes >> 16) & 0170000;
+            const bool isSymLink = hostSystem == 3 && unixType == 0120000;
+            const bool isDirectory = path.endsWith(QLatin1Char('/'))
+                    || (hostSystem == 3 && unixType == 0040000);
+            const bool isFile = !isSymLink && !isDirectory
+                    && (hostSystem != 3 || !unixType || unixType == 0100000);
+            if ((hostSystem == 3 && unixType && unixType != 0100000
+                 && unixType != 0040000 && unixType != 0120000)
+                    || (unixType == 0100000 && path.endsWith(QLatin1Char('/')))
+                    || (!isSymLink && !isDirectory && !isFile)
+                    || (isDirectory && (size || compressedSize || crc))
+                    || (isFile && size > maxFileSize))
+                return false;
+
+            if (!file.seek(localHeaderOffset))
+                return false;
+            const QByteArray localHeader = file.read(30);
+            if (localHeader.size() != 30)
+                return false;
+            const uchar *local = reinterpret_cast<const uchar *>(localHeader.constData());
+            const quint16 localFlags = qFromLittleEndian<quint16>(local + 6);
+            const quint16 localMethod = qFromLittleEndian<quint16>(local + 8);
+            const quint32 localCrc = qFromLittleEndian<quint32>(local + 14);
+            const quint32 localCompressedSize = qFromLittleEndian<quint32>(local + 18);
+            const quint32 localSize = qFromLittleEndian<quint32>(local + 22);
+            const quint16 localNameLength = qFromLittleEndian<quint16>(local + 26);
+            const quint16 localExtraLength = qFromLittleEndian<quint16>(local + 28);
+            if (qFromLittleEndian<quint32>(local) != 0x04034b50
+                    || localFlags != flags || localMethod != method
+                    || localNameLength != nameLength
+                    || (file.pos() + localNameLength + localExtraLength > directoryOffset))
+                return false;
+            const QByteArray localPath = file.read(localNameLength);
+            if (localPath != encodedPath)
+                return false;
+            const qint64 dataOffset = file.pos() + localExtraLength;
+            if (dataOffset > directoryOffset
+                    || compressedSize > quint64(directoryOffset - dataOffset))
+                return false;
+            if (flags & 0x0008) {
+                if ((localCrc && localCrc != crc)
+                        || (localCompressedSize && localCompressedSize != compressedSize)
+                        || (localSize && localSize != size))
+                    return false;
+            } else if (localCrc != crc || localCompressedSize != compressedSize
+                       || localSize != size) {
+                return false;
+            }
+
+            ZipEntry entry;
+            entry.path = path;
+            entry.isDir = isDirectory;
+            entry.isSymLink = isSymLink;
+            entry.isFile = isFile;
+            entry.method = method;
+            entry.crc = crc;
+            entry.compressedSize = compressedSize;
+            entry.size = size;
+            entry.dataOffset = dataOffset;
+            entries->append(entry);
+            if (!file.seek(recordEnd))
+                return false;
+        }
+        return file.pos() == directoryEnd;
     }
     return false;
+}
+
+bool readZipEntryData(QFile &file, const ZipEntry &entry, QByteArray *data)
+{
+    if (entry.isDir || entry.size > maxFileSize || !file.seek(entry.dataOffset))
+        return false;
+    data->clear();
+    data->reserve(int(entry.size));
+
+    if (entry.method == 0) {
+        if (entry.compressedSize != entry.size)
+            return false;
+        quint32 remaining = entry.compressedSize;
+        char buffer[64 * 1024];
+        while (remaining) {
+            const qint64 amount = qMin<qint64>(remaining, sizeof(buffer));
+            const qint64 count = file.read(buffer, amount);
+            if (count != amount)
+                return false;
+            data->append(buffer, int(count));
+            remaining -= quint32(count);
+        }
+    } else if (entry.method == 8) {
+        z_stream stream = {};
+        if (inflateInit2(&stream, -MAX_WBITS) != Z_OK)
+            return false;
+        char input[64 * 1024];
+        char output[64 * 1024];
+        quint32 remaining = entry.compressedSize;
+        int status = Z_OK;
+        bool valid = true;
+        while (status != Z_STREAM_END) {
+            if (!stream.avail_in && remaining) {
+                const qint64 amount = qMin<qint64>(remaining, sizeof(input));
+                const qint64 count = file.read(input, amount);
+                if (count != amount) {
+                    valid = false;
+                    break;
+                }
+                stream.next_in = reinterpret_cast<Bytef *>(input);
+                stream.avail_in = uInt(count);
+                remaining -= quint32(count);
+            }
+            if (!stream.avail_in && !remaining) {
+                valid = false;
+                break;
+            }
+            stream.next_out = reinterpret_cast<Bytef *>(output);
+            stream.avail_out = sizeof(output);
+            status = inflate(&stream, Z_NO_FLUSH);
+            if (status != Z_OK && status != Z_STREAM_END) {
+                valid = false;
+                break;
+            }
+            const int produced = int(sizeof(output) - stream.avail_out);
+            if (produced > qint64(entry.size) - data->size()) {
+                valid = false;
+                break;
+            }
+            data->append(output, produced);
+        }
+        const bool complete = valid && status == Z_STREAM_END && !remaining
+                && !stream.avail_in && data->size() == int(entry.size);
+        if (inflateEnd(&stream) != Z_OK || !complete)
+            return false;
+    } else {
+        return false;
+    }
+
+    const uLong crc = ::crc32(0L, data->isEmpty() ? Z_NULL
+                              : reinterpret_cast<const Bytef *>(data->constData()),
+                              uInt(data->size()));
+    return data->size() == int(entry.size) && crc == entry.crc;
 }
 }
 
@@ -1270,21 +1459,19 @@ bool LocalProjects::importServerArchive(const QString &server, const QString &us
     QFileInfo archiveInfo(archivePath);
     if (!archiveInfo.isFile() || archiveInfo.isSymLink() || archiveInfo.size() > maxArchiveSize)
         return fail(tr("The project archive is unavailable or too large."));
-    int expectedEntries = 0;
-    if (!validZipDirectory(archivePath, &expectedEntries))
-        return fail(tr("The project archive is damaged or unsupported."));
-    QZipReader archive(archivePath);
-    if (!archive.exists() || !archive.isReadable())
+    QFile archive(archivePath);
+    if (!archive.open(QIODevice::ReadOnly) || archive.size() != archiveInfo.size())
         return fail(tr("Could not open the project archive."));
-    const QVector<QZipReader::FileInfo> entries = archive.fileInfoList();
-    if (archive.status() != QZipReader::NoError || entries.size() != expectedEntries
-            || entries.size() > maxEntries)
+    QVector<ZipEntry> entries;
+    if (!readZipDirectory(archive, &entries))
+        return fail(tr("The project archive is damaged or unsupported."));
+    if (entries.size() > maxEntries)
         return fail(tr("The project archive is damaged or contains too many files."));
 
     QSet<QString> paths;
     qint64 totalSize = 0;
-    for (const QZipReader::FileInfo &entry : entries) {
-        QString path = entry.filePath;
+    for (const ZipEntry &entry : entries) {
+        QString path = entry.path;
         if (entry.isDir && path.endsWith(QLatin1Char('/')))
             path.chop(1);
         const QStringList segments = path.split(QLatin1Char('/'));
@@ -1292,8 +1479,7 @@ bool LocalProjects::importServerArchive(const QString &server, const QString &us
                 || path.contains(QChar::Null) || segments.contains(QString())
                 || segments.contains(QStringLiteral(".")) || segments.contains(QStringLiteral(".."))
                 || segments.first().contains(QLatin1Char(':')) || path == sourceFile
-                || entry.isSymLink || (!entry.isDir && !entry.isFile) || paths.contains(path)
-                || entry.size < 0 || entry.size > maxFileSize)
+                || entry.isSymLink || (!entry.isDir && !entry.isFile) || paths.contains(path))
             return fail(tr("The project archive contains an unsafe or unsupported file."));
         paths.insert(path);
         if (entry.isFile) {
@@ -1308,8 +1494,11 @@ bool LocalProjects::importServerArchive(const QString &server, const QString &us
     if (!temporary.isValid())
         return fail(tr("Could not create a temporary project folder."));
     const QDir staged(temporary.path());
-    for (const QZipReader::FileInfo &entry : entries) {
-        const QString path = staged.filePath(entry.filePath);
+    for (const ZipEntry &entry : entries) {
+        QString relativePath = entry.path;
+        if (entry.isDir && relativePath.endsWith(QLatin1Char('/')))
+            relativePath.chop(1);
+        const QString path = staged.filePath(relativePath);
         if (entry.isDir) {
             if (!QDir().mkpath(path))
                 return fail(tr("Could not create a project folder."));
@@ -1317,9 +1506,8 @@ bool LocalProjects::importServerArchive(const QString &server, const QString &us
         }
         if (!QDir().mkpath(QFileInfo(path).absolutePath()))
             return fail(tr("Could not create a project folder."));
-        const QByteArray data = archive.fileData(entry.filePath);
-        const uLong crc = crc32(0, reinterpret_cast<const Bytef *>(data.constData()), uInt(data.size()));
-        if (archive.status() != QZipReader::NoError || data.size() != entry.size || crc != entry.crc)
+        QByteArray data;
+        if (!readZipEntryData(archive, entry, &data))
             return fail(tr("The project archive contains a damaged file."));
         QSaveFile file(path);
         if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit())

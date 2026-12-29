@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.18)
-project(ru.abedul.abedul VERSION 2.1.3 LANGUAGES C CXX)
+project(ru.abedul.abedul VERSION 2.1.4 LANGUAGES C CXX)
 
 set(ABEDUL_PACKAGE_RELEASE "" CACHE STRING "RPM release, supplied by the package build")
 if(ABEDUL_PACKAGE_RELEASE AND NOT ABEDUL_PACKAGE_RELEASE MATCHES "^[0-9]+$")
@@ -263,10 +263,27 @@ add_custom_target(distfiles SOURCES
     qml/icons/scihub.png
     qml/icons/scihub-light.png
     qml/icons/scihub-hat.png
+    qml/icons/birches/winter-left-dark.png
+    qml/icons/birches/winter-left-light.png
+    qml/icons/birches/winter-right-dark.png
+    qml/icons/birches/winter-right-light.png
+    qml/icons/birches/spring-left-dark.png
+    qml/icons/birches/spring-left-light.png
+    qml/icons/birches/spring-right-dark.png
+    qml/icons/birches/spring-right-light.png
+    qml/icons/birches/summer-left-dark.png
+    qml/icons/birches/summer-left-light.png
+    qml/icons/birches/summer-right-dark.png
+    qml/icons/birches/summer-right-light.png
+    qml/icons/birches/autumn-left-dark.png
+    qml/icons/birches/autumn-left-light.png
+    qml/icons/birches/autumn-right-dark.png
+    qml/icons/birches/autumn-right-light.png
     qml/pages/LoginPage.qml
     qml/pages/PageOnboarding.qml
     qml/pages/ProjectsPage.qml
     qml/pages/LocalProjectsPage.qml
+    qml/pages/SeasonalBirches.qml
     qml/pages/LocalUpload.qml
     qml/pages/LocalProjectFilesPage.qml
     qml/pages/ProjectFilesPage.qml

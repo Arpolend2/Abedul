@@ -27,11 +27,9 @@ bool safeUrl(const QUrl &url)
 }
 }
 
-PluginInstaller::PluginInstaller(const QString &version, const QString &revision,
-                                 const QString &architecture, QObject *parent,
+PluginInstaller::PluginInstaller(const QString &architecture, QObject *parent,
                                  QNetworkAccessManager *network, const QString &downloadsPath)
-    : QObject(parent), m_version(version), m_revision(revision),
-      m_architecture(architecture), m_downloadsPath(downloadsPath),
+    : QObject(parent), m_architecture(architecture), m_downloadsPath(downloadsPath),
       m_network(network ? network : &m_ownedNetwork)
 {
     m_timeout.setSingleShot(true);
@@ -59,23 +57,31 @@ void PluginInstaller::download(const QString &plugin)
     m_received = m_total = 0;
     m_metadata.clear();
     m_hash.reset();
+    m_latestRelease = QJsonObject();
+    m_latestPublished = QDateTime();
+    m_latestAmbiguous = false;
+    m_page = 1;
     m_redirects = 0;
     m_downloading = false;
-    static const QRegularExpression versionPattern(QStringLiteral("^[0-9]+\\.[0-9]+\\.[0-9]+$"));
-    static const QRegularExpression revisionPattern(QStringLiteral("^[0-9]+$"));
     if ((plugin != QStringLiteral("tinytex") && plugin != QStringLiteral("typst")
          && plugin != QStringLiteral("python"))
-            || !versionPattern.match(m_version).hasMatch()
-            || !revisionPattern.match(m_revision).hasMatch()
             || (m_architecture != QStringLiteral("aarch64") && m_architecture != QStringLiteral("armv7hl"))) {
         fail(tr("This build has no supported package identity or architecture."));
         return;
     }
     m_busy = true;
-    m_status = tr("Checking the matching GitHub release…");
+    m_status = tr("Checking the latest plugin release on GitHub…");
     emit changed();
     m_deadline.start();
-    request(QUrl(QStringLiteral("https://api.github.com/repos/Arpolend2/Abedul/releases/tags/v") + m_version));
+    requestReleasePage();
+}
+
+void PluginInstaller::requestReleasePage()
+{
+    m_metadata.clear();
+    m_redirects = 0;
+    request(QUrl(QStringLiteral("https://api.github.com/repos/Arpolend2/Abedul/releases?per_page=100&page=%1")
+                 .arg(m_page)));
 }
 
 void PluginInstaller::request(const QUrl &url)
@@ -160,37 +166,89 @@ void PluginInstaller::finishReply()
     }
     QJsonParseError parseError;
     const QJsonDocument doc = QJsonDocument::fromJson(m_metadata, &parseError);
-    const QJsonObject release = doc.object();
-    const QJsonValue assetsValue = release.value(QStringLiteral("assets"));
-    const QJsonArray assets = assetsValue.toArray();
-    if (parseError.error != QJsonParseError::NoError || !doc.isObject()
-            || release.value(QStringLiteral("tag_name")).toString() != QStringLiteral("v") + m_version
-            || release.value(QStringLiteral("draft")).toBool(true) || !assetsValue.isArray()
-            || assets.size() >= 100) {
+    if (parseError.error != QJsonParseError::NoError || !doc.isArray() || doc.array().size() > 100) {
         fail(tr("GitHub returned incomplete or invalid release metadata."));
         return;
     }
-    const QString mainName = QStringLiteral("ru.abedul.abedul-%1-%2.%3.rpm")
-            .arg(m_version, m_revision, m_architecture);
-    const QRegularExpression pluginPattern(QStringLiteral("^ru\\.abedul\\.%1-[0-9]+\\.[0-9]+\\.[0-9]+-[0-9]+\\.%2\\.rpm$")
-                                           .arg(m_plugin, m_architecture));
-    int mainCount = 0, pluginCount = 0;
-    QJsonObject selected, mainAsset;
+    const QJsonArray releases = doc.array();
+    const QRegularExpression tagPattern(QStringLiteral("^%1-v[0-9]+\\.[0-9]+\\.[0-9]+-[0-9]+$")
+                                        .arg(m_plugin));
+    for (const QJsonValue &value : releases) {
+        if (!value.isObject()) {
+            fail(tr("GitHub returned incomplete or invalid release metadata."));
+            return;
+        }
+        const QJsonObject candidate = value.toObject();
+        const QString tag = candidate.value(QStringLiteral("tag_name")).toString();
+        if (!tagPattern.match(tag).hasMatch())
+            continue;
+        if (!candidate.value(QStringLiteral("draft")).isBool()
+                || !candidate.value(QStringLiteral("prerelease")).isBool()) {
+            fail(tr("GitHub returned incomplete or invalid release metadata."));
+            return;
+        }
+        if (candidate.value(QStringLiteral("draft")).toBool()
+                || candidate.value(QStringLiteral("prerelease")).toBool())
+            continue;
+        const QDateTime published = QDateTime::fromString(
+                    candidate.value(QStringLiteral("published_at")).toString(), Qt::ISODate);
+        if (!published.isValid()) {
+            fail(tr("GitHub returned incomplete or invalid release metadata."));
+            return;
+        }
+        if (m_latestPublished.isValid() && published == m_latestPublished
+                && tag != m_latestRelease.value(QStringLiteral("tag_name")).toString())
+            m_latestAmbiguous = true;
+        if (!m_latestPublished.isValid() || published > m_latestPublished) {
+            m_latestPublished = published;
+            m_latestRelease = candidate;
+            m_latestAmbiguous = false;
+        }
+    }
+    if (releases.size() == 100) {
+        if (++m_page > 20) {
+            fail(tr("There are too many GitHub releases to check."));
+            return;
+        }
+        requestReleasePage();
+        return;
+    }
+    if (m_latestRelease.isEmpty()) {
+        fail(tr("No published release was found for this plugin."));
+        return;
+    }
+    if (m_latestAmbiguous) {
+        fail(tr("Could not identify a unique latest plugin release."));
+        return;
+    }
+    selectPackage();
+}
+
+void PluginInstaller::selectPackage()
+{
+    const QJsonObject release = m_latestRelease;
+    const QString tag = release.value(QStringLiteral("tag_name")).toString();
+    const QJsonValue assetsValue = release.value(QStringLiteral("assets"));
+    const QJsonArray assets = assetsValue.toArray();
+    if (!assetsValue.isArray() || assets.size() >= 100) {
+        fail(tr("GitHub returned incomplete or invalid release metadata."));
+        return;
+    }
+    const QString version = tag.mid(m_plugin.size() + 2);
+    const QString expectedName = QStringLiteral("ru.abedul.%1-%2.%3.rpm")
+            .arg(m_plugin, version, m_architecture);
+    int pluginCount = 0;
+    QJsonObject selected;
     for (const QJsonValue &value : assets) {
         const QJsonObject asset = value.toObject();
         const QString name = asset.value(QStringLiteral("name")).toString();
-        if (name == mainName) {
-            ++mainCount;
-            mainAsset = asset;
-        }
-        if (pluginPattern.match(name).hasMatch()) {
+        if (name == expectedName) {
             ++pluginCount;
             selected = asset;
         }
     }
-    if (mainCount != 1 || pluginCount != 1
-            || mainAsset.value(QStringLiteral("state")).toString() != QStringLiteral("uploaded")) {
-        fail(tr("No unique matching app and plugin packages exist in this release (%1).").arg(mainName));
+    if (pluginCount != 1) {
+        fail(tr("No unique matching plugin package exists in this release (%1).").arg(expectedName));
         return;
     }
     m_assetName = selected.value(QStringLiteral("name")).toString();
@@ -199,8 +257,8 @@ void PluginInstaller::finishReply()
     const auto digestMatch = digestPattern.match(digest);
     const QJsonValue size = selected.value(QStringLiteral("size"));
     const double sizeValue = size.toDouble(-1);
-    const QString expectedUrl = QStringLiteral("https://github.com/Arpolend2/Abedul/releases/download/v%1/%2")
-            .arg(m_version, m_assetName);
+    const QString expectedUrl = QStringLiteral("https://github.com/Arpolend2/Abedul/releases/download/%1/%2")
+            .arg(tag, m_assetName);
     if (!digestMatch.hasMatch() || !size.isDouble() || sizeValue < 1 || sizeValue > packageLimit
             || sizeValue != double(qint64(sizeValue))
             || selected.value(QStringLiteral("state")).toString() != QStringLiteral("uploaded")

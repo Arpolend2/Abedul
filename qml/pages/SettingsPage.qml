@@ -66,16 +66,24 @@ Page {
     OpenRouterClient { id: aiClient; objectName: "settingsAiClient" }
     WolframAlphaClient { id: wolframAlphaClient; objectName: "settingsWolframAlphaClient" }
 
+    AppBar {
+        id: settingsAppBar
+        objectName: "settingsAppBar"
+        headerText: qsTr("Settings")
+    }
+
     SilicaFlickable {
         id: settingsScroll
         objectName: "settingsFlickable"
-        anchors.fill: parent
+        anchors.top: settingsAppBar.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
         contentHeight: content.height
         Column {
             id: content
             objectName: "settingsContent"
             width: parent.width
-            PageHeader { title: qsTr("Settings") }
             SectionHeader { text: qsTr("Editor layout") }
             Label {
                 objectName: "portraitLayoutHint"
@@ -722,7 +730,7 @@ Page {
                 textFormat: Text.PlainText
                 font.pixelSize: Theme.fontSizeExtraSmall
                 color: Theme.secondaryColor
-                text: qsTr("- fixed the caret position;\n- reduced the TinyTeX plugin package size;\n- slightly updated the design;\n- added error notifications")
+                text: qsTr("- interface fixes;\n- new plugin download mechanism")
             }
             SectionHeader {
                 objectName: "aboutReferencesHeading"

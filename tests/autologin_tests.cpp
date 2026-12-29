@@ -2051,8 +2051,12 @@ void AutoLoginTests::aiModeControlsSettingsAndEditor()
     QVERIFY2(settingsPage, qPrintable(settingsComponent.errorString()));
     settingsPage->setProperty("visible", true);
     QObject *appIdField = settingsPage->findChild<QObject *>(QStringLiteral("wolframAlphaAppIdSetting"));
+    QObject *settingsAppBar = settingsPage->findChild<QObject *>(QStringLiteral("settingsAppBar"));
+    QObject *settingsFlickable = settingsPage->findChild<QObject *>(QStringLiteral("settingsFlickable"));
+    QQuickItem *settingsAppBarItem = qobject_cast<QQuickItem *>(settingsAppBar);
     WolframAlphaClient *wolfram = editorPage->findChild<WolframAlphaClient *>(QStringLiteral("editorWolframAlphaClient"));
-    QVERIFY(appIdField && wolfram);
+    QVERIFY(appIdField && settingsAppBar && settingsFlickable && settingsAppBarItem && wolfram);
+    QCOMPARE(settingsAppBar->property("headerText").toString(), QStringLiteral("Settings"));
     QObject *appIdInput = appIdField->property("_editor").value<QObject *>();
     QVERIFY(appIdInput);
     appIdField->setProperty("text", QStringLiteral("TEST-APP-ID"));
@@ -2069,6 +2073,8 @@ void AutoLoginTests::aiModeControlsSettingsAndEditor()
     QVERIFY(settingsItem && toggleItem && signInItem);
     settingsItem->setSize(QSizeF(1024, 600));
     QTRY_COMPARE(toggleItem->width(), settingsItem->width());
+    QTRY_COMPARE(settingsFlickable->property("y").toReal(),
+                 settingsAppBarItem->height());
     QVERIFY(signInItem->width() <= settingsItem->width());
     QVERIFY(!toggle->property("checked").toBool());
     QVERIFY(!signIn->property("visible").toBool());
@@ -4113,6 +4119,10 @@ ApplicationWindow {
     QScopedPointer<QQuickItem> root(qobject_cast<QQuickItem *>(component.create()));
     QVERIFY2(root, qPrintable(component.errorString()));
     root->setParentItem(window.contentItem());
+    const QSize wideSize(1024, 800);
+    window.resize(wideSize);
+    window.contentItem()->setSize(wideSize);
+    root->setSize(wideSize);
     QVERIFY(QMetaObject::invokeMethod(root.data(), "openProjects"));
     QQuickItem *page = root->property("projectsPage").value<QQuickItem *>();
     QVERIFY(page);
@@ -4127,8 +4137,40 @@ ApplicationWindow {
     QObject *settings = page->findChild<QObject *>(QStringLiteral("projectSettings"));
     QQuickItem *appBar = page->findChild<QQuickItem *>(QStringLiteral("projectsAppBar"));
     QQuickItem *listItem = qobject_cast<QQuickItem *>(list);
+    QQuickItem *birches = page->findChild<QQuickItem *>(QStringLiteral("seasonalBirches"));
+    QQuickItem *birchesLeft = page->findChild<QQuickItem *>(QStringLiteral("seasonalBirchesLeft"));
+    QQuickItem *birchesRight = page->findChild<QQuickItem *>(QStringLiteral("seasonalBirchesRight"));
     QVERIFY(list);
-    QVERIFY(appBar && listItem);
+    QVERIFY(appBar && listItem && birches && birchesLeft && birchesRight);
+    for (const auto &season : {qMakePair(0, QStringLiteral("winter")),
+                               qMakePair(2, QStringLiteral("spring")),
+                               qMakePair(5, QStringLiteral("summer")),
+                               qMakePair(8, QStringLiteral("autumn")),
+                               qMakePair(11, QStringLiteral("winter"))}) {
+        birches->setProperty("month", season.first);
+        QCOMPARE(birches->property("season").toString(), season.second);
+        QVERIFY(birchesLeft->property("source").toUrl().toString().contains(season.second));
+        QTRY_COMPARE(birchesLeft->property("status").toInt(), 1);
+        QTRY_COMPARE(birchesRight->property("status").toInt(), 1);
+    }
+    for (const QSize size : {QSize(360, 800), QSize(800, 360)}) {
+        window.resize(size);
+        window.contentItem()->setSize(size);
+        root->setSize(size);
+        QCoreApplication::processEvents();
+        renderControl.polishItems();
+        QCOMPARE(birches->height(), page->height() / 6);
+        QCOMPARE(birchesRight->property("visible").toBool(), size.width() == 800);
+        QVERIFY(birchesLeft->width() <= page->width());
+        if (birchesRight->property("visible").toBool())
+            QVERIFY(birchesRight->x() - birchesLeft->width() >= page->width() / 3 - 0.1);
+    }
+    window.resize(wideSize);
+    window.contentItem()->setSize(wideSize);
+    root->setSize(wideSize);
+    QCoreApplication::processEvents();
+    renderControl.polishItems();
+    QTRY_VERIFY(appBar->property("actionsMeasured").toBool());
     QVERIFY(status && statusLabel);
     const QQuickItem *header = list->property("headerItem").value<QQuickItem *>();
     QVERIFY(header);
@@ -4154,6 +4196,7 @@ ApplicationWindow {
     QCOMPARE(trash->property("text").toString(), QStringLiteral("Trash"));
     QCOMPARE(server->property("text").toString(), QStringLiteral("Server"));
     QCOMPARE(settings->property("text").toString(), QStringLiteral("Settings"));
+    QVERIFY(!appBar->property("compactActions").toBool());
     QVERIFY(!status->isVisible());
     client.offline = true;
     emit client.offlineChanged();
@@ -4161,7 +4204,8 @@ ApplicationWindow {
     QVERIFY(status->isVisible());
     QVERIFY(!status->property("loading").toBool());
     QCOMPARE(statusLabel->property("text").toString(), QStringLiteral("Offline"));
-    for (const QSize &size : {QSize(600, 800), QSize(800, 600)}) {
+    for (const QSize &size : {QSize(560, 800), QSize(600, 800), QSize(800, 600),
+                              QSize(1024, 800)}) {
         window.resize(size);
         window.contentItem()->setSize(size);
         root->setSize(size);
@@ -4169,6 +4213,32 @@ ApplicationWindow {
         renderControl.polishItems();
         QTRY_COMPARE(page->width(), qreal(size.width()));
         QCOMPARE(appBar->width(), page->width());
+        if (size.width() == 560) {
+            QVERIFY(appBar->property("compactActions").toBool());
+            const QList<QQuickItem *> buttons = {
+                qobject_cast<QQuickItem *>(create), qobject_cast<QQuickItem *>(archive),
+                qobject_cast<QQuickItem *>(trash), qobject_cast<QQuickItem *>(server),
+                qobject_cast<QQuickItem *>(settings)
+            };
+            const QStringList contexts = {
+                QStringLiteral("New project"), QStringLiteral("Archive"),
+                QStringLiteral("Trash"), QStringLiteral("Server"),
+                QStringLiteral("Settings")
+            };
+            for (int i = 0; i < buttons.size(); ++i) {
+                QVERIFY(buttons.at(i)->isVisible());
+                QVERIFY(buttons.at(i)->width() > 0);
+                QVERIFY(buttons.at(i)->property("text").toString().isEmpty());
+                QCOMPARE(buttons.at(i)->property("context").toString(), contexts.at(i));
+            }
+        } else if (size.width() == 1024) {
+            QVERIFY(!appBar->property("compactActions").toBool());
+            QCOMPARE(create->property("text").toString(), QStringLiteral("New project"));
+            QCOMPARE(archive->property("text").toString(), QStringLiteral("Archive"));
+            QCOMPARE(trash->property("text").toString(), QStringLiteral("Trash"));
+            QCOMPARE(server->property("text").toString(), QStringLiteral("Server"));
+            QCOMPARE(settings->property("text").toString(), QStringLiteral("Settings"));
+        }
         for (bool loading : {false, true}) {
             client.backgroundCookiePending = loading;
             emit client.backgroundCookiePendingChanged();
@@ -6362,15 +6432,23 @@ void AutoLoginTests::localProjectsNavigationAndLandscape()
     QQuickItem *list = object->findChild<QQuickItem *>(QStringLiteral("localProjectsList"));
     QQuickItem *settings = object->findChild<QQuickItem *>(QStringLiteral("localProjectSettings"));
     QQuickItem *create = object->findChild<QQuickItem *>(QStringLiteral("createLocalProject"));
-    QVERIFY(page && bar && scroller && list && settings && create);
+    QQuickItem *birches = object->findChild<QQuickItem *>(QStringLiteral("seasonalBirches"));
+    QQuickItem *birchesLeft = object->findChild<QQuickItem *>(QStringLiteral("seasonalBirchesLeft"));
+    QQuickItem *birchesRight = object->findChild<QQuickItem *>(QStringLiteral("seasonalBirchesRight"));
+    QVERIFY(page && bar && scroller && list && settings && create && birches && birchesLeft && birchesRight);
     QCOMPARE(create->property("text").toString(), QStringLiteral("New project"));
     QCOMPARE(settings->property("text").toString(), QStringLiteral("Settings"));
     page->setVisible(true);
     // A standalone Page has no ApplicationWindow to make its AppBar visible.
     bar->setVisible(true);
-    for (const QSize &size : {QSize(360, 640), QSize(600, 800), QSize(800, 600)}) {
+    for (const QSize &size : {QSize(360, 640), QSize(600, 800), QSize(800, 600), QSize(800, 360)}) {
         page->setSize(size);
         QTRY_VERIFY(bar->width() >= page->width());
+        QCOMPARE(birches->height(), page->height() / 6);
+        QCOMPARE(birchesRight->property("visible").toBool(), size == QSize(800, 360));
+        QVERIFY(birchesLeft->width() <= page->width());
+        if (birchesRight->property("visible").toBool())
+            QVERIFY(birchesRight->x() - birchesLeft->width() >= page->width() / 3 - 0.1);
         QVERIFY(qAbs(list->y() - (scroller->y() + scroller->height())) < 1.0);
         QVERIFY(qAbs(list->height() + list->y() - page->height()) < 1.0);
         QTRY_VERIFY(settings->isVisible());
@@ -6383,6 +6461,15 @@ void AutoLoginTests::localProjectsNavigationAndLandscape()
         QVERIFY(left + settings->width() <= bar->width());
         QVERIFY(bar->width() - scroller->width() >=
                 qMax(qreal(0), left + settings->width() - scroller->width()));
+    }
+    for (const auto &season : {qMakePair(0, QStringLiteral("winter")),
+                               qMakePair(2, QStringLiteral("spring")),
+                               qMakePair(5, QStringLiteral("summer")),
+                               qMakePair(8, QStringLiteral("autumn"))}) {
+        birches->setProperty("month", season.first);
+        QCOMPARE(birches->property("season").toString(), season.second);
+        QTRY_COMPARE(birchesLeft->property("status").toInt(), 1);
+        QTRY_COMPARE(birchesRight->property("status").toInt(), 1);
     }
     QVERIFY(QMetaObject::invokeMethod(settings, "clicked",
                                       QGenericArgument("QQuickMouseEvent*", &mouseEvent)));
@@ -6760,7 +6847,7 @@ void AutoLoginTests::editorAppBarActions()
         QStringLiteral("projectHistory"), QStringLiteral("projectSharing"),
         QStringLiteral("projectComments"), QStringLiteral("editorAiAssistant"),
         QStringLiteral("editorKeyboardShortcuts"),
-        QStringLiteral("editorSettings")
+        QStringLiteral("editorSettings"), QStringLiteral("editorPdfPreviewAction")
     };
     QList<QQuickItem *> actions;
     for (const QString &name : actionNames) {
@@ -6859,13 +6946,19 @@ void AutoLoginTests::editorAppBarActions()
     const QStringList labels = {
         QStringLiteral("Compile"), QStringLiteral("Files"), QStringLiteral("More"),
         QString(),         QString(), QString(), QString(), QString(), QString(),
-        QString(), QString(), QString(), QString()
+        QString(), QString(), QString(), QString(), QString()
     };
     for (int i = 0; i < actions.size(); ++i) {
         QCOMPARE(actions.at(i)->property("text").toString(), labels.at(i));
         if (!labels.at(i).isEmpty())
             QCOMPARE(actions.at(i)->property("layoutDirection").toInt(), int(Qt::LeftToRight));
     }
+    QQuickItem *pdfPreviewGlyph = page->findChild<QQuickItem *>(
+        QStringLiteral("editorPdfPreviewGlyph"));
+    QVERIFY(pdfPreviewGlyph);
+    QCOMPARE(pdfPreviewGlyph->property("text").toString(), QStringLiteral("PDF"));
+    QVERIFY(actions.last()->property("visible").toBool());
+    QCOMPARE(page->property("editorToolbarRightMargin").toReal(), qreal(0));
     QVERIFY(!page->findChild<QObject *>(QStringLiteral("editorPulleyWheel")));
     QCOMPARE(appBar->property("headerText").toString(), QString());
 }
@@ -7273,6 +7366,7 @@ void AutoLoginTests::pdfAppBarMouseClick()
             width: 360; height: 800
             property var editorPage
             property var activePage: pageStack.currentPage
+            property real indicatorVisualWidth: Theme.iconSizeSmall
             initialPage: Component { Page {} }
             function openEditor() {
                 editorPage = pageStack.push(Qt.resolvedUrl("EditorPage.qml"),
@@ -7441,6 +7535,7 @@ void AutoLoginTests::editorSettingsAndZoom()
     QVERIFY(references.at(2)->property("url").toString().contains(QStringLiteral("pdfium")));
 
     QQuickItem *settingsItem = qobject_cast<QQuickItem *>(settingsPage.data());
+    QQuickItem *settingsAppBar = settingsPage->findChild<QQuickItem *>(QStringLiteral("settingsAppBar"));
     QQuickItem *aboutHeader = settingsPage->findChild<QQuickItem *>(QStringLiteral("aboutHeader"));
     QQuickItem *icon = settingsPage->findChild<QQuickItem *>(QStringLiteral("aboutIcon"));
     QQuickItem *description = qobject_cast<QQuickItem *>(about);
@@ -7458,11 +7553,13 @@ void AutoLoginTests::editorSettingsAndZoom()
     QQuickItem *pdfOnLeftSwitch = settingsPage->findChild<QQuickItem *>(QStringLiteral("pdfOnLeftSetting"));
     QQuickItem *actionPreviewFrame = settingsPage->findChild<QQuickItem *>(QStringLiteral("editorActionsPreviewFrame"));
     QQuickItem *actionPreview = settingsPage->findChild<QQuickItem *>(QStringLiteral("editorActionsPreviewScroller"));
-    QVERIFY(settingsItem && aboutHeader && icon && description && versionItem && flickable
+    QVERIFY(settingsItem && settingsAppBar && aboutHeader && icon && description && versionItem && flickable
             && layoutOptions && layoutSwitch && focusedLayout && focusedIllustration && twoPaneIllustration
             && focusedBadge && focusedPdf && twoPanePdf && twoPaneEditor
             && pdfOnLeftSwitch && actionPreviewFrame && actionPreview);
     settingsItem->setParentItem(settingsWindow.contentItem());
+    QCOMPARE(settingsAppBar->property("headerText").toString(), QStringLiteral("Settings"));
+    QCOMPARE(flickable->y(), settingsAppBar->height());
     settingsItem->setVisible(true);
     settingsItem->setSize(QSizeF(800, 600));
     QVERIFY(!pdfOnLeftSwitch->isVisible());
@@ -7701,7 +7798,8 @@ void AutoLoginTests::portraitPdfNavigation()
             initialPage: Component { Page {} }
             function openEditor() {
                 editorPage = pageStack.push(Qt.resolvedUrl("EditorPage.qml"),
-                    { projectId: "test", largeScreen: false }, PageStackAction.Immediate)
+                    { projectId: "test", projectName: "Test project", largeScreen: false },
+                    PageStackAction.Immediate)
             }
             function forward() { pageStack.navigateForward(PageStackAction.Immediate) }
             function back() { pageStack.navigateBack(PageStackAction.Immediate) }
@@ -7717,6 +7815,8 @@ void AutoLoginTests::portraitPdfNavigation()
     QVERIFY(editorPage->property("forwardNavigation").toBool());
     QQuickItem *pdf = editorPage->findChild<QQuickItem *>(QStringLiteral("editorPdfPane"));
     QQuickItem *editorAppBar = editorPage->findChild<QQuickItem *>(QStringLiteral("editorAppBar"));
+    QQuickItem *editorPdfPreview = editorPage->findChild<QQuickItem *>(
+        QStringLiteral("editorPdfPreviewAction"));
     QQuickItem *editorCompile = editorPage->findChild<QQuickItem *>(QStringLiteral("saveAndCompile"));
     QQuickItem *editorOpenPdf = editorPage->findChild<QQuickItem *>(QStringLiteral("openCachedPdf"));
     QQuickItem *editorFiles = editorPage->findChild<QQuickItem *>(QStringLiteral("editorProjectFiles"));
@@ -7724,14 +7824,34 @@ void AutoLoginTests::portraitPdfNavigation()
     QQuickItem *editorSpacer = editorPage->findChild<QQuickItem *>(
         QStringLiteral("editorRightActionsSpacer"));
     QQuickItem *pdfAppBar = pdfPage->findChild<QQuickItem *>(QStringLiteral("pdfPageAppBar"));
+    QQuickItem *pdfPageCode = pdfPage->findChild<QQuickItem *>(QStringLiteral("pdfPageCode"));
+    QQuickItem *pdfPageCodeGlyph = pdfPage->findChild<QQuickItem *>(
+        QStringLiteral("pdfPageCodeGlyph"));
+    QQuickItem *pdfPageCodeText = pdfPage->findChild<QQuickItem *>(
+        QStringLiteral("pdfPageCodeText"));
     QQuickItem *pdfActionsSpacer = pdfPage->findChild<QQuickItem *>(
         QStringLiteral("pdfPageActionsSpacer"));
     QQuickItem *pdfCompile = pdfPage->findChild<QQuickItem *>(QStringLiteral("pdfPageCompile"));
     QQuickItem *pdfOpenExternal = pdfPage->findChild<QQuickItem *>(QStringLiteral("pdfPageOpenExternal"));
     QVERIFY(pdf);
-    QVERIFY(editorAppBar && editorCompile && editorOpenPdf && editorFiles && editorMore && editorSpacer);
-    QVERIFY(pdfAppBar && pdfActionsSpacer && pdfCompile && pdfOpenExternal);
+    QVERIFY(editorAppBar && editorCompile && editorOpenPdf && editorFiles && editorMore && editorSpacer
+            && editorPdfPreview);
+    QVERIFY(pdfAppBar && pdfPageCode && pdfPageCodeGlyph && pdfPageCodeText && pdfActionsSpacer
+            && pdfCompile && pdfOpenExternal);
     QVERIFY(!editorPage->property("wideTablet").toBool());
+    QVERIFY(editorPdfPreview->property("visible").toBool());
+    QCOMPARE(editorPage->property("editorToolbarRightMargin").toReal(),
+             window->property("indicatorVisualWidth").toReal());
+    QQuickItem *editorPageItem = qobject_cast<QQuickItem *>(editorPage);
+    QQuickItem *pdfPageItem = qobject_cast<QQuickItem *>(pdfPage);
+    QVERIFY(editorPageItem && pdfPageItem);
+    QTRY_VERIFY(qAbs(editorPdfPreview->mapToItem(editorPageItem, QPointF()).x()
+                     + editorPdfPreview->width() - editorPageItem->width()
+                     + editorPage->property("editorToolbarRightMargin").toReal()) < 1);
+    QCOMPARE(pdfAppBar->property("headerText").toString(), QString());
+    QVERIFY(pdfPageCode->property("visible").toBool());
+    QCOMPARE(pdfPageCodeGlyph->property("text").toString(), QStringLiteral("</>"));
+    QCOMPARE(pdfPageCodeText->property("text").toString(), QStringLiteral("Code"));
     QVERIFY(editorFiles->property("visible").toBool());
     QVERIFY(editorMore->property("visible").toBool());
     QVERIFY(editorSpacer->property("visible").toBool());
@@ -7742,15 +7862,18 @@ void AutoLoginTests::portraitPdfNavigation()
     QVERIFY(moreShortcutList);
     QVERIFY(moreShortcutList->property("text").toString().contains(QStringLiteral("Ctrl+S")));
     QCOMPARE(pdf->parentItem(), pdfPage->property("contentHost").value<QQuickItem *>());
-    QVERIFY(QMetaObject::invokeMethod(window.data(), "forward"));
+    QVERIFY(QMetaObject::invokeMethod(editorPdfPreview, "clicked"));
     QTRY_COMPARE(window->property("activePage").value<QObject *>(), pdfPage);
+    QTRY_VERIFY(pdfPageCode->mapToItem(pdfPageItem, QPointF()).x()
+                >= window->property("indicatorVisualWidth").toReal() - 1);
     QVERIFY(pdfAppBar->property("visible").toBool());
     QVERIFY(pdfCompile->property("visible").toBool());
     QVERIFY(pdfOpenExternal->property("visible").toBool());
     const QList<QQuickItem *> pdfAppBarItems = pdfCompile->parentItem()->childItems();
+    QVERIFY(pdfAppBarItems.indexOf(pdfPageCode) < pdfAppBarItems.indexOf(pdfActionsSpacer));
     QVERIFY(pdfAppBarItems.indexOf(pdfActionsSpacer) < pdfAppBarItems.indexOf(pdfCompile));
     QVERIFY(pdfAppBarItems.indexOf(pdfCompile) < pdfAppBarItems.indexOf(pdfOpenExternal));
-    QVERIFY(QMetaObject::invokeMethod(window.data(), "back"));
+    QVERIFY(QMetaObject::invokeMethod(pdfPageCode, "clicked"));
     QTRY_COMPARE(window->property("activePage").value<QObject *>(), editorPage);
     QVERIFY(QMetaObject::invokeMethod(window.data(), "forward"));
     QTRY_COMPARE(window->property("activePage").value<QObject *>(), pdfPage);
@@ -7758,6 +7881,10 @@ void AutoLoginTests::portraitPdfNavigation()
     emit client.twoPaneLayoutChanged();
     QCOMPARE(window->property("activePage").value<QObject *>(), pdfPage);
     QVERIFY(editorPage->property("attachedPdfPage").value<QObject *>());
+    QVERIFY(!editorPdfPreview->property("visible").toBool());
+    QCOMPARE(pdfAppBar->property("headerText").toString(), QStringLiteral("Test project"));
+    QVERIFY(!pdfPageCode->property("visible").toBool());
+    QVERIFY(editorPage->property("editorToolbarRightMargin").toReal() > 0);
     window->setProperty("width", 900);
     window->setProperty("height", 600);
     qobject_cast<QQuickItem *>(editorPage)->setSize(QSizeF(900, 600));
@@ -7790,7 +7917,18 @@ void AutoLoginTests::portraitPdfNavigation()
     client.twoPaneLayout = false;
     emit client.twoPaneLayoutChanged();
     QTRY_VERIFY(editorPage->property("attachedPdfPage").value<QObject *>());
+    QVERIFY(editorPdfPreview->property("visible").toBool());
     QObject *landscapePhonePdfPage = editorPage->property("attachedPdfPage").value<QObject *>();
+    pdfPageCode = landscapePhonePdfPage->findChild<QQuickItem *>(QStringLiteral("pdfPageCode"));
+    pdfAppBar = landscapePhonePdfPage->findChild<QQuickItem *>(QStringLiteral("pdfPageAppBar"));
+    QVERIFY(pdfPageCode && pdfAppBar);
+    QVERIFY(pdfPageCode->property("visible").toBool());
+    QCOMPARE(pdfAppBar->property("headerText").toString(), QString());
+    QCOMPARE(editorPage->property("editorToolbarRightMargin").toReal(),
+             window->property("indicatorVisualWidth").toReal());
+    QTRY_VERIFY(qAbs(editorPdfPreview->mapToItem(editorPageItem, QPointF()).x()
+                     + editorPdfPreview->width() - editorPageItem->width()
+                     + editorPage->property("editorToolbarRightMargin").toReal()) < 1);
     editorPage->setProperty("largeScreen", true);
     QVERIFY(editorPage->property("wideTablet").toBool());
     QVERIFY(QMetaObject::invokeMethod(window.data(), "forward"));
@@ -7799,6 +7937,8 @@ void AutoLoginTests::portraitPdfNavigation()
         QStringLiteral("pdfPageAppBar"));
     QVERIFY(landscapePhonePdfAppBar);
     QVERIFY(landscapePhonePdfAppBar->property("visible").toBool());
+    QTRY_VERIFY(pdfPageCode->mapToItem(qobject_cast<QQuickItem *>(landscapePhonePdfPage), QPointF()).x()
+                >= window->property("indicatorVisualWidth").toReal() - 1);
     editorPage->setProperty("largeScreen", false);
     QVERIFY(QMetaObject::invokeMethod(window.data(), "back"));
     QTRY_COMPARE(window->property("activePage").value<QObject *>(), editorPage);

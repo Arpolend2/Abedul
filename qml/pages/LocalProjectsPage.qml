@@ -188,6 +188,8 @@ Page {
         }
     }
 
+    SeasonalBirches { active: page.status === PageStatus.Active }
+
     SilicaListView {
         id: list
         objectName: "localProjectsList"

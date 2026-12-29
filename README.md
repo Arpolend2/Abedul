@@ -24,6 +24,13 @@ An independent native Overleaf client for Aurora OS.
 Run `git submodule update --init --recursive` and build `CMakeLists.txt` with Aurora SDK 5.2.1. PDFium and libjpeg-turbo are downloaded during the build; source archives must include `vendor/PdfViewer`.
 
 The optional [TinyTeX](plugins/TinyTeX/README.md), [Typst](plugins/Typst/README.md), and [Python](plugins/Python/README.md) plugins are separate applications, each with its own build instructions.
+The settings downloader uses each plugin's most recently published stable GitHub
+release, independently of the Abedul release. Plugin release tags must use
+`<plugin>-v<version>-<release>` (for example `typst-v2.1.3-10`) and contain
+exactly one `ru.abedul.<plugin>-<version>-<release>.<architecture>.rpm` for
+each supported architecture (`aarch64` and `armv7hl`). Publish plugin releases
+without marking them as the repository's latest application release. Downloads
+are checked against GitHub's published size and SHA-256 metadata.
 
 ## License
 

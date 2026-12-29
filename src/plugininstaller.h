@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QCryptographicHash>
+#include <QDateTime>
+#include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QObject>
 #include <QSaveFile>
@@ -21,8 +23,7 @@ class PluginInstaller : public QObject
     Q_PROPERTY(QUrl fileUrl READ fileUrl NOTIFY changed)
     Q_PROPERTY(QString filePath READ filePath NOTIFY changed)
 public:
-    explicit PluginInstaller(const QString &version, const QString &revision,
-                             const QString &architecture, QObject *parent = nullptr,
+    explicit PluginInstaller(const QString &architecture, QObject *parent = nullptr,
                              QNetworkAccessManager *network = nullptr,
                              const QString &downloadsPath = QString());
     ~PluginInstaller() override;
@@ -42,12 +43,16 @@ private:
     void request(const QUrl &url);
     void consume();
     void finishReply();
+    void requestReleasePage();
+    void selectPackage();
     void fail(const QString &message);
     void resetReply();
-    QString m_version, m_revision, m_architecture, m_plugin, m_status, m_error;
+    QString m_architecture, m_plugin, m_status, m_error;
     QString m_assetName;
     QString m_downloadsPath;
     QByteArray m_metadata, m_digest;
+    QJsonObject m_latestRelease;
+    QDateTime m_latestPublished;
     QUrl m_fileUrl;
     QNetworkAccessManager m_ownedNetwork;
     QNetworkAccessManager *m_network;
@@ -56,6 +61,6 @@ private:
     QCryptographicHash m_hash{QCryptographicHash::Sha256};
     QTimer m_timeout, m_deadline;
     qint64 m_received = 0, m_total = 0;
-    int m_redirects = 0;
-    bool m_busy = false, m_downloading = false;
+    int m_redirects = 0, m_page = 1;
+    bool m_busy = false, m_downloading = false, m_latestAmbiguous = false;
 };

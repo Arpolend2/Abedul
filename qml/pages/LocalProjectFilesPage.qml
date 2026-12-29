@@ -407,7 +407,7 @@ Page {
         objectName: "localFilesAppBar"
         parent: appBarScroll.contentItem
         width: appBarScroll.contentWidth
-        background: true
+        background: false
         monochrome: true
         headerText: page.projectName
         AppBarButton {
